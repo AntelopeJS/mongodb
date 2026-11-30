@@ -36,7 +36,10 @@ function CanonicalField(
   document: Document | null | undefined,
   field: string,
 ): string {
-  return BSON.EJSON.stringify(document?.[field], CANONICAL);
+  return BSON.EJSON.stringify(
+    document && Object.hasOwn(document, field) ? document[field] : undefined,
+    CANONICAL,
+  );
 }
 
 async function Refusal<T>(work: () => PromiseLike<T>): Promise<Error> {

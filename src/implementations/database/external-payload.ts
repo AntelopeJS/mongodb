@@ -14,6 +14,7 @@ import type {
   FieldDescriptor,
   WriteType,
 } from "./external-descriptor";
+import { ownEntry } from "./utils";
 import { InvalidValues, type InvalidValue } from "./external-errors";
 import {
   type BsonDocument,
@@ -305,7 +306,7 @@ function WriteField(
   name: string,
   value: BsonValue,
 ) {
-  const descriptor = walk.collection.fields[name];
+  const descriptor = ownEntry(walk.collection.fields, name);
   if (!descriptor) {
     RefuseKey(walk, name);
     return;
