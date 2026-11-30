@@ -66,6 +66,16 @@ export function hasKey<Table extends object>(
   return key in table;
 }
 
+/** The own value of `table` under `key`, never one inherited from `Object.prototype`. */
+export function ownEntry<Value>(
+  table: Record<string, Value> | undefined,
+  key: string,
+): Value | undefined {
+  return table !== undefined && Object.hasOwn(table, key)
+    ? table[key]
+    : undefined;
+}
+
 /**
  * The `id` option a stage records, read as `stage?.options?.id` reads it, whatever
  * the stage's name: the schema, instance, table and instance lifecycle stages

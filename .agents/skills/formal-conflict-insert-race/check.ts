@@ -38,6 +38,19 @@ function insertStages(scenario: Scenario, writer: string, ids: string[]): QueryS
   ];
 }
 
+/** Runs `insert` against `store`; false when it was refused because a row holds the `_id`. */
+async function insertUnlessHeld(store: Store, insert: () => void): Promise<boolean> {
+  try {
+    insert();
+    return true;
+  } catch (error) {
+    if (error instanceof HeldId) {
+      return false;
+    }
+    throw error;
+  }
+}
+
 /** Runs `scenario` in the order `schedule` picks and returns what it left. */
 async function runScenario(schedule: Schedule, scenario: Scenario): Promise<Run> {
   const store = new Store();
@@ -86,14 +99,13 @@ async function runScenario(schedule: Schedule, scenario: Scenario): Promise<Run>
     (async () => {
       for (const id of scenario.foreign) {
         await schedule.step();
-        try {
-          store.insert({ _id: id, _instance: FOREIGN, foreign: true });
+        const inserted = await insertUnlessHeld(store, () =>
+          store.insert({ _id: id, _instance: FOREIGN, foreign: true }),
+        );
+        if (inserted) {
           store.events.push({ kind: "foreign", id });
           store.trace.push(`other instance: inserts ${id}`);
-        } catch (error) {
-          if (!(error instanceof HeldId)) {
-            throw error;
-          }
+        } else {
           store.trace.push(`other instance: inserts ${id}, refused: the _id is held`);
         }
       }

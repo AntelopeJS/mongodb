@@ -1,6 +1,6 @@
 import type { Document } from "mongodb";
 
-import { isDocument, Temporary } from "./utils";
+import { isDocument, ownEntry, Temporary } from "./utils";
 
 /** One field of a group mapper: the pipeline its stream compiled to, over the temporary `field`. */
 export interface GroupMapperField {
@@ -79,7 +79,7 @@ function Single(document: Document): [string, unknown] {
 }
 
 function Body(stage: Document, operator: string): Document {
-  const body: unknown = stage[operator];
+  const body: unknown = ownEntry(stage, operator);
   return isDocument(body) ? body : Refuse(`a ${operator} without a document`);
 }
 
@@ -368,7 +368,7 @@ class GroupFieldSplit {
     if (constant) {
       return { stage };
     }
-    const count: unknown = stage[operator];
+    const count: unknown = ownEntry(stage, operator);
     const array = this.fieldRef;
     return {
       rewrite:

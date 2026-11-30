@@ -4,6 +4,7 @@ import type {
   SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
+import { ownEntry } from "./utils";
 import { IsExternal } from "../../config";
 import { InitializeSchema } from "../../connection";
 import {
@@ -52,7 +53,7 @@ export function GetExternalCollection(
   schemaId: string,
   tableId: string,
 ): ExternalCollection {
-  const collection = externalSchemas.get(schemaId)?.[tableId];
+  const collection = ownEntry(externalSchemas.get(schemaId), tableId);
   assert(collection, `Table '${schemaId}.${tableId}' is not registered`);
   return collection;
 }
@@ -78,7 +79,10 @@ export function FindIndex(
   tableId: string,
   indexId: string,
 ): IndexDefinition | undefined {
-  return existingSchemas.get(schemaId)?.[tableId]?.indexes[indexId];
+  return ownEntry(
+    ownEntry(existingSchemas.get(schemaId), tableId)?.indexes,
+    indexId,
+  );
 }
 
 export function GetIndex(

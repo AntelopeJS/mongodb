@@ -22,7 +22,7 @@ import {
   type KeyClass,
   READS,
 } from "./external-descriptor";
-import { isObjectInstance } from "./utils";
+import { isObjectInstance, ownEntry } from "./utils";
 
 /** A document of BSON values, as a compiled query expression or a document the driver answered. */
 export interface BsonDocument {
@@ -338,7 +338,7 @@ function Candidates(
       ? KeyValues(collection.key, [constant])
       : undefined;
   }
-  const descriptor = collection.fields[field];
+  const descriptor = ownEntry(collection.fields, field);
   return descriptor ? FieldCandidates(descriptor, constant) : undefined;
 }
 
@@ -413,10 +413,10 @@ function SortsAsRead(collection: ExternalCollection, field: string): boolean {
   if (field === ID_FIELD) {
     return collection.key !== undefined;
   }
-  const descriptor = collection.fields[field];
+  const descriptor = ownEntry(collection.fields, field);
   const unchanged = descriptor ? (UNCHANGED_READS[descriptor.kind] ?? []) : [];
   return unchanged.some((types) =>
-    descriptor.nativeTypes.every((type) => types.includes(type)),
+    descriptor?.nativeTypes.every((type) => types.includes(type)),
   );
 }
 
@@ -450,7 +450,7 @@ export function ComparesNatively(
   if (field === ID_FIELD) {
     return collection.key === "string";
   }
-  const descriptor = collection.fields[field];
+  const descriptor = ownEntry(collection.fields, field);
   const compared = descriptor ? (COMPARED_READS[descriptor.kind] ?? []) : [];
   return (
     descriptor !== undefined &&

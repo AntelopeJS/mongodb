@@ -6,6 +6,7 @@ import type {
   QueryStage,
 } from "@antelopejs/interface-database/common";
 
+import { ownEntry } from "./utils";
 import { GetExternalCollection } from "./schema";
 import { IsConstantKeys, IsConstantValue } from "./expression";
 import type { ExternalCollection, KeyClass } from "./external-descriptor";
@@ -162,7 +163,7 @@ export function LookupCandidates(
 ): Document {
   const key = otherKey === ID_FIELD ? other.key : undefined;
   const holdsObjectIds =
-    other.fields[otherKey]?.nativeTypes.includes("objectId") ?? false;
+    ownEntry(other.fields, otherKey)?.nativeTypes.includes("objectId") ?? false;
   const convert = (value: string): BsonValue[] => {
     if (key) {
       return [KeyExpression(key, value)];

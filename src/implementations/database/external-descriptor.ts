@@ -9,7 +9,7 @@ import {
   type SampledType,
   UUID_SUBTYPE,
 } from "./external-probe";
-import { isObjectInstance } from "./utils";
+import { isObjectInstance, ownEntry } from "./utils";
 
 /** A declaration's kind, as `TableDefinition.fields` spells it. */
 export type DeclaredKind =
@@ -217,7 +217,7 @@ function Dominant(types: SampledType[]): string | undefined {
 }
 
 function ValidatorTypes(facts: CollectionFacts, field: string): string[] {
-  const property = facts.validator?.properties?.[field];
+  const property = ownEntry(facts.validator?.properties, field);
   const bsonType: string | string[] | undefined = property?.bsonType;
   if (bsonType === undefined) {
     return [];
@@ -325,7 +325,10 @@ function DescribeField(
       `Field '${path}' cannot be declared: MongoDB reads a name with a dot or a leading $ as a path or an operator`,
     );
   }
-  const declaredType = declared.table.fields[field];
+  const declaredType = ownEntry(declared.table.fields, field);
+  if (declaredType === undefined) {
+    throw new Error(`Field '${path}' is not declared`);
+  }
   const kind = DeclaredKindOf(declaredType, path);
   const values = ValueTypes(facts.sample, field);
   const lossy = LossyWarning(kind, values);
