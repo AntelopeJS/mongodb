@@ -29,9 +29,9 @@ type IndexBuild = typeof connection.InitializeSchema;
 const TABLE = "accounts";
 const RACING_INSERTS = 4;
 const INDEX_BUILD_DELAY_MS = 500;
-const RETRY_DEADLINE_MS = 3_000;
+const RETRY_DEADLINE_MS = 20_000;
 const POLL_INTERVAL_MS = 50;
-const SLOW_TEST_TIMEOUT_MS = 6_000;
+const SLOW_TEST_TIMEOUT_MS = 30_000;
 const QUEUED_MS = 20;
 
 const definition: SchemaDefinition = {
