@@ -69,7 +69,7 @@
     "fast-check": "^4.10.2",
     "knip": "^6.34.0",
     "lefthook": "^2.2.2",
-    "mongodb-memory-server-core": "^10.4.3",
+    "mongodb-memory-server-core": "^11.0.0",
     "oxfmt": "^0.80.0",
     "oxlint": "1.95.0",
     "oxlint-tsgolint": "^7.0.2001",
