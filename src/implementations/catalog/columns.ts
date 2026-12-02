@@ -399,7 +399,11 @@ export async function DescribeColumns(
         {
           stats,
           rows: sampled.rows,
-          property: validator?.properties?.[stats.name],
+          property:
+            validator?.properties &&
+            Object.hasOwn(validator.properties, stats.name)
+              ? validator.properties[stats.name]
+              : undefined,
           required: validator?.required?.includes(stats.name) ?? false,
           elements,
         },

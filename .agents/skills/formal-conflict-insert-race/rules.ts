@@ -154,7 +154,7 @@ export const RULES = {
           if (!row) {
             return [`${outcome.writer} wrote ${id} and no row of its instance remains`];
           }
-          return run.scenario.mode === "update" && row[outcome.writer] !== true
+          return run.scenario.mode === "update" && !(Object.hasOwn(row, outcome.writer) && row[outcome.writer] === true)
             ? [`${outcome.writer} wrote ${id} and its field is not in the row`]
             : [];
         }),

@@ -130,7 +130,12 @@ export class PipelineCore {
 
   /** The value a row of the pipeline holds: its wrapped field, `null` when the row lacks it, or the whole row. */
   protected rowValue(row: BsonDocument): BsonValue {
-    return this.wrappedObject ? (row[this.wrappedObject] ?? null) : row;
+    if (!this.wrappedObject) {
+      return row;
+    }
+    return Object.hasOwn(row, this.wrappedObject)
+      ? (row[this.wrappedObject] ?? null)
+      : null;
   }
 
   /** The values of the pipeline's rows, or its one element. */
