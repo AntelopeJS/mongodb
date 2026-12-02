@@ -210,7 +210,10 @@ describe("schema readiness", () => {
     const collection = collectionName(schema.id, TABLE);
     const reads: string[] = [];
     const onCommand = (event: CommandStartedEvent) => {
-      if (event.command[event.commandName] === collection)
+      if (
+        Object.hasOwn(event.command, event.commandName) &&
+        event.command[event.commandName] === collection
+      )
         reads.push(event.commandName);
     };
     const client = await GetClient();
@@ -341,7 +344,10 @@ describe("schema readiness across a restart or a close", () => {
     });
     const reads: string[] = [];
     const onCommand = (event: CommandStartedEvent) => {
-      if (event.command[event.commandName] === collection)
+      if (
+        Object.hasOwn(event.command, event.commandName) &&
+        event.command[event.commandName] === collection
+      )
         reads.push(event.commandName);
     };
     const client = await GetClient();
