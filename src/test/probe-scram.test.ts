@@ -14,6 +14,28 @@ const AT_ONCE_MS = 500;
 const HOSTILE_ITERATIONS = 30_000_000;
 const KEY_BYTES = 32;
 
+/** A PBKDF2 derivation through the same `crypto.subtle` the driver derives SCRAM keys with. */
+async function Derive(iterations: number): Promise<ArrayBuffer> {
+  const { subtle } = crypto.webcrypto;
+  const material = await subtle.importKey(
+    "raw",
+    new TextEncoder().encode("password"),
+    { name: "PBKDF2" },
+    false,
+    ["deriveBits"],
+  );
+  return subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      salt: new TextEncoder().encode("salt"),
+      iterations,
+      hash: "SHA-256",
+    },
+    material,
+    KEY_BYTES * 8,
+  );
+}
+
 async function ProbeAsking(iterations: number): Promise<ProbeAnswer> {
   const server = await StartScramServer(iterations);
   try {
@@ -43,7 +65,7 @@ describe("probing a server that sets the SCRAM iteration count", () => {
     expect(answer).to.include({ outcome: "refused", refusal: "credentials" });
   });
 
-  it("leaves pbkdf2Sync unbounded outside a probe while a probe is in flight", async () => {
+  it("leaves deriveBits unbounded outside a probe while a probe is in flight", async () => {
     const host = await StartListener();
     try {
       const pending = probe({
@@ -51,29 +73,17 @@ describe("probing a server that sets the SCRAM iteration count", () => {
         timeoutMs: TIMEOUT_MS,
         signal: new AbortController().signal,
       });
-      const key = crypto.pbkdf2Sync(
-        "password",
-        "salt",
-        SCRAM_ITERATION_LIMIT * 2,
-        KEY_BYTES,
-        "sha256",
-      );
-      expect(key).to.have.length(KEY_BYTES);
+      const key = await Derive(SCRAM_ITERATION_LIMIT * 2);
+      expect(key.byteLength).to.equal(KEY_BYTES);
       expect((await pending).outcome).to.equal("unreachable");
     } finally {
       await host.close();
     }
   });
 
-  it("leaves pbkdf2Sync unbounded outside a probe", async () => {
+  it("leaves deriveBits unbounded outside a probe", async () => {
     await ProbeAsking(HOSTILE_ITERATIONS);
-    const key = crypto.pbkdf2Sync(
-      "password",
-      "salt",
-      SCRAM_ITERATION_LIMIT * 2,
-      KEY_BYTES,
-      "sha256",
-    );
-    expect(key).to.have.length(KEY_BYTES);
+    const key = await Derive(SCRAM_ITERATION_LIMIT * 2);
+    expect(key.byteLength).to.equal(KEY_BYTES);
   });
 });

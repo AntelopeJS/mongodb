@@ -63,7 +63,7 @@ export default defineConfig({
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `url`                | MongoDB connection string.                                                                                                                                                                                             |
 | `database`           | The database that holds the collections of every schema.                                                                                                                                                               |
-| `options`            | Optional [`MongoClientOptions`](https://mongodb.github.io/node-mongodb-native/6.21/interfaces/MongoClientOptions.html) that the module passes to the driver.                                                           |
+| `options`            | Optional [`MongoClientOptions`](https://mongodb.github.io/node-mongodb-native/7.5/interfaces/MongoClientOptions.html) that the module passes to the driver.                                                            |
 | `mode`               | `owned` (the default) or `external`. An owned instance creates its own collections and scopes them to instances. An external instance serves a database it did not create. See [External mode](docs/external-mode.md). |
 | `statementTimeoutMs` | Optional server-side time limit of each read and write of an external instance, sent as `maxTimeMS`. It must be a positive safe integer.                                                                               |
 | `catalog`            | `{ enabled?: boolean }`. Sets whether an external instance answers the catalog outside development.                                                                                                                    |
@@ -118,7 +118,7 @@ Schema initialization drops an index only in two cases. The index has the name t
 | `@antelopejs/interface-core`             | `>=0.5.1 <0.6.0` | `0.5.1`     |
 | `@antelopejs/interface-database`         | `>=0.4.4 <0.5.0` | `0.4.4`     |
 | `@antelopejs/interface-database-catalog` | `>=0.1.1 <0.2.0` | `0.1.1`     |
-| `@antelopejs/interface-mongodb`          | `>=0.0.7 <0.1.0` | `0.0.7`     |
+| `@antelopejs/interface-mongodb`          | `>=0.0.9 <0.1.0` | `0.0.9`     |
 
 <!-- antelopejs-docs-compat:end -->
 

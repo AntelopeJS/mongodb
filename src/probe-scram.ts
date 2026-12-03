@@ -16,30 +16,41 @@ export class ScramIterationLimit extends Error {
 
 let limited = false;
 
+type DeriveParams = Parameters<typeof crypto.webcrypto.subtle.deriveBits>[0];
+
+/** The iteration count of the PBKDF2 parameters a key derivation asks for, if it names one. */
+function RequestedIterations(algorithm: DeriveParams): number | undefined {
+  return "iterations" in algorithm ? algorithm.iterations : undefined;
+}
+
 /**
  * Bounds the SCRAM key derivation of the probes' clients. The driver derives with
- * `crypto.pbkdf2Sync` on the event loop, with the iteration count the server sends and no upper
- * bound, so a hostile server freezes the probing process for minutes, out of reach of `timeoutMs`
- * and `signal`. Inside a probe, a count above {@link SCRAM_ITERATION_LIMIT} throws
- * {@link ScramIterationLimit}; everywhere else in the process, `pbkdf2Sync` is unchanged.
+ * `crypto.subtle.deriveBits`, with the iteration count the server sends and no upper bound, so a
+ * hostile server keeps the probing machine's thread pool busy for minutes, out of reach of
+ * `timeoutMs` and `signal`. Inside a probe, a count above {@link SCRAM_ITERATION_LIMIT} rejects
+ * with {@link ScramIterationLimit}; everywhere else in the process, `deriveBits` is unchanged.
  */
 export function LimitScramIterations(): void {
   if (limited) {
     return;
   }
   limited = true;
-  const derive = crypto.pbkdf2Sync;
-  const bounded: typeof crypto.pbkdf2Sync = (
-    password,
-    salt,
-    iterations,
-    keylen,
-    digest,
-  ) => {
-    if (InProbe() && iterations > SCRAM_ITERATION_LIMIT) {
+  const { subtle } = crypto.webcrypto;
+  const derive = subtle.deriveBits.bind(subtle);
+  const bounded = async (
+    algorithm: DeriveParams,
+    baseKey: Parameters<typeof derive>[1],
+    length: number,
+  ): Promise<ArrayBuffer> => {
+    const iterations = RequestedIterations(algorithm);
+    if (
+      InProbe() &&
+      iterations !== undefined &&
+      iterations > SCRAM_ITERATION_LIMIT
+    ) {
       throw new ScramIterationLimit(iterations);
     }
-    return derive(password, salt, iterations, keylen, digest);
+    return derive(algorithm, baseKey, length);
   };
-  Object.defineProperty(crypto, "pbkdf2Sync", { value: bounded });
+  Object.defineProperty(subtle, "deriveBits", { value: bounded });
 }

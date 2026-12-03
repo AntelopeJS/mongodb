@@ -175,11 +175,13 @@ describe("probing with nothing but what the URL carries", () => {
   for (const record of MACHINE_TXT_RECORDS) {
     it(`takes no ${record.split("=")[0]} from a mongodb+srv TXT record, and connects to nothing`, async () => {
       sinon
-        .stub(dns.promises, "resolveSrv")
+        .stub(dns.promises, "resolve")
+        .withArgs(sinon.match.string, "SRV")
         .resolves([
           { name: `node.${SRV_HOST}`, port: host.port, priority: 0, weight: 0 },
-        ]);
-      sinon.stub(dns.promises, "resolveTxt").resolves([[record]]);
+        ])
+        .withArgs(sinon.match.string, "TXT")
+        .resolves([[record]]);
       const acceptedBefore = host.accepted();
       const answer = await Probe(`mongodb+srv://${ACCOUNT}${SRV_HOST}/shop`);
       expect(answer).to.include({ outcome: "unreachable" });
