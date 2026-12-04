@@ -1,6 +1,6 @@
 ---
 name: verify-changes
-description: How to check a change in this repository before you push it, scoped to what you touched. The command for each kind of change, the services a test needs, the worker cap, and what CI and the merge queue run instead of you. Use after you edit code, tests, configs or docs, before you commit or push.
+description: How to check a change in this repository before pushing it, scoped to the files it touches. The command for each kind of change, the services a test needs, the worker cap, and what CI and the merge queue run instead. Use after editing code, tests, configs or docs, before a commit or push.
 ---
 
 # Verify changes
