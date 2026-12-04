@@ -82,6 +82,9 @@
   "optionalDependencies": {
     "@antelopejs/interface-mongodb": ">=0.0.9 <0.1.0"
   },
+  "engines": {
+    "node": ">=20.19.0"
+  },
   "packageManager": "pnpm@10.34.9",
   "antelopeJs": {
     "implements": [
