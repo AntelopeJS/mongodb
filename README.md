@@ -161,3 +161,10 @@ This package belongs to [AntelopeJS](https://github.com/AntelopeJS/antelopejs), 
 ## License
 
 [Apache-2.0](LICENSE)
+
+## Requirements
+
+<!-- antelopejs-docs-node:start -->
+
+This package requires Node.js `>=20.19.0`.
+<!-- antelopejs-docs-node:end -->
