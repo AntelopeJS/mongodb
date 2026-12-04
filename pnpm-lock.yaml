@@ -9,14 +9,14 @@ importers:
   .:
     dependencies:
       '@antelopejs/interface-core':
-        specifier: '>=0.5.1 <0.6.0'
-        version: 0.5.1
+        specifier: ~0.5.1
+        version: 0.5.4
       '@antelopejs/interface-database':
-        specifier: '>=0.4.4 <0.5.0'
-        version: 0.4.4(@antelopejs/interface-core@0.5.1)
+        specifier: ~0.4.4
+        version: 0.4.4(@antelopejs/interface-core@0.5.4)
       '@antelopejs/interface-database-catalog':
-        specifier: '>=0.1.1 <0.2.0'
-        version: 0.1.1(@antelopejs/interface-core@0.5.1)
+        specifier: ~0.1.1
+        version: 0.1.1(@antelopejs/interface-core@0.5.4)
       chai:
         specifier: ^4.5.0
         version: 4.5.0
@@ -40,7 +40,7 @@ importers:
         specifier: ~1.25.0
         version: 1.25.3(mocha@12.0.3)
       '@antelopejs/tooling-configs':
-        specifier: ^0.10.18
+        specifier: ~0.10.18
         version: 0.10.20(eslint-plugin-perfectionist@5.14.0(eslint@10.10.0(jiti@2.7.0))(typescript@5.9.3))(knip@6.34.0)(oxfmt@0.81.0)(oxlint@1.96.0(oxlint-tsgolint@7.0.2008))
       '@types/chai':
         specifier: ^5.0.0
@@ -101,7 +101,7 @@ importers:
         version: 5.9.3
     optionalDependencies:
       '@antelopejs/interface-mongodb':
-        specifier: '>=0.0.9 <0.1.0'
+        specifier: ~0.0.9
         version: 0.0.9(socks@2.8.10)
 
 packages:
@@ -115,9 +115,6 @@ packages:
     peerDependenciesMeta:
       mocha:
         optional: true
-
-  '@antelopejs/interface-core@0.5.1':
-    resolution: {integrity: sha512-ON/7TYA1yyT8UznzKi6vnwyjRU3byNE0OcFXBmf8dE/dqp8hKjeWHVyA2EUPOngmEimCLw4idZqOS5DJqMJx3g==}
 
   '@antelopejs/interface-core@0.5.4':
     resolution: {integrity: sha512-5IzF8eGvXugI5KNHj2q+ux3J5AE09Sagul4Sl1k2FFRlfm7WSRE1uzmjL8CT2cqJvWExqW6SGX17InOddI/t/g==}
@@ -2731,21 +2728,17 @@ snapshots:
     optionalDependencies:
       mocha: 12.0.3
 
-  '@antelopejs/interface-core@0.5.1':
-    dependencies:
-      reflect-metadata: 0.2.2
-
   '@antelopejs/interface-core@0.5.4':
     dependencies:
       reflect-metadata: 0.2.2
 
-  '@antelopejs/interface-database-catalog@0.1.1(@antelopejs/interface-core@0.5.1)':
+  '@antelopejs/interface-database-catalog@0.1.1(@antelopejs/interface-core@0.5.4)':
     dependencies:
-      '@antelopejs/interface-core': 0.5.1
+      '@antelopejs/interface-core': 0.5.4
 
-  '@antelopejs/interface-database@0.4.4(@antelopejs/interface-core@0.5.1)':
+  '@antelopejs/interface-database@0.4.4(@antelopejs/interface-core@0.5.4)':
     dependencies:
-      '@antelopejs/interface-core': 0.5.1
+      '@antelopejs/interface-core': 0.5.4
 
   '@antelopejs/interface-mongodb@0.0.9(socks@2.8.10)':
     dependencies:
