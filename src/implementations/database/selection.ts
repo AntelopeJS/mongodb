@@ -182,15 +182,12 @@ export class SelectionQuery extends AggregationPipeline {
   }
 
   private prepareInsertDocuments() {
-    const documents = [this._newValue].flat();
     assert(this.instance.kind === "scoped");
     const instanceId = this.instance.instanceId;
-    for (const document of documents) {
+    return [this._newValue].flat().map((document): Document => {
       const id: unknown = document._id;
-      document._id = id ?? uuidv4();
-      document[INSTANCE_FIELD] = instanceId;
-    }
-    return documents;
+      return { ...document, _id: id ?? uuidv4(), [INSTANCE_FIELD]: instanceId };
+    });
   }
 
   private async insertWithConflict(
@@ -252,12 +249,15 @@ export class SelectionQuery extends AggregationPipeline {
       );
     }
     const collection = await GetCollection(this.collection);
-    Object.assign(this._newValue, {
+    const value = this._newValue;
+    assert(!Array.isArray(value), "Replace takes a single document");
+    const replacement = {
+      ...value,
       [INSTANCE_FIELD]: this.instance.instanceId,
-    });
+    };
     const res = await collection.findOneAndReplace(
       this.getFilter(),
-      this._newValue,
+      replacement,
     );
     return res ? 1 : 0;
   }
