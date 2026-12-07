@@ -47,7 +47,7 @@
   },
   "dependencies": {
     "@antelopejs/interface-core": "~0.5.1",
-    "@antelopejs/interface-database": "~0.4.4",
+    "@antelopejs/interface-database": "0.4.6-next.159.g6a5311e",
     "@antelopejs/interface-database-catalog": "~0.1.1",
     "chai": "^4.5.0",
     "mongodb": "^7.0.0",
