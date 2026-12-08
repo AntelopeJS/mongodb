@@ -1,5 +1,60 @@
 # Changelog
 
+## v1.9.0
+
+[compare changes](https://github.com/AntelopeJS/mongodb/compare/v1.8.15...v1.9.0)
+
+### 🚀 Enhancements
+
+- **deps:** Move to the mongodb driver 7 ([#201](https://github.com/AntelopeJS/mongodb/pull/201))
+- **deps:** Require Node.js 20.19 for the mongodb driver 7 ([#202](https://github.com/AntelopeJS/mongodb/pull/202))
+
+### 🩹 Fixes
+
+- **lint:** Satisfy antelopejs(no-inherited-key-lookup) ([#198](https://github.com/AntelopeJS/mongodb/pull/198))
+- **database:** Write copies of caller documents in insert and replace ([#208](https://github.com/AntelopeJS/mongodb/pull/208))
+- **deps:** Depend on the stable @antelopejs/interface-database
+
+### 📦 Build
+
+- Bump tooling-configs to 0.10.7 and enforce a 24 hour release age ([#181](https://github.com/AntelopeJS/mongodb/pull/181))
+- **ci:** Bump tooling-configs to 0.10.12 and run its sync ([#186](https://github.com/AntelopeJS/mongodb/pull/186))
+- **deps:** Bump tooling-configs to 0.10.14 and run its sync ([#189](https://github.com/AntelopeJS/mongodb/pull/189))
+- **deps:** Bump tooling-configs to 0.10.15 and run its sync ([#190](https://github.com/AntelopeJS/mongodb/pull/190))
+- **deps:** Bump tooling-configs to 0.10.18 and core to 1.25, fix the new lint rules ([#194](https://github.com/AntelopeJS/mongodb/pull/194))
+- **deps:** Move tooling-configs to ~0.10.20 ([#203](https://github.com/AntelopeJS/mongodb/pull/203))
+- Promote work/2026-12-06-fix-the-bugs-and-gaps-found-in-the-2026-93556d1c to main ([#210](https://github.com/AntelopeJS/mongodb/pull/210))
+
+### 🏡 Chore
+
+- **deps:** Update antelopejs tooling configs ([#179](https://github.com/AntelopeJS/mongodb/pull/179))
+- **deps:** Update dependency @types/node to v22.20.5 ([#182](https://github.com/AntelopeJS/mongodb/pull/182))
+- **deps:** Update dependency @types/semver to v7.8.0 ([#183](https://github.com/AntelopeJS/mongodb/pull/183))
+- **deps:** Update dependency eslint-plugin-perfectionist to v5.14.0 ([#184](https://github.com/AntelopeJS/mongodb/pull/184))
+- **deps:** Update dependency fast-check to v4.11.0 ([#185](https://github.com/AntelopeJS/mongodb/pull/185))
+- **deps:** Update dependency @antelopejs/core to v1.24.9 ([#187](https://github.com/AntelopeJS/mongodb/pull/187))
+- **deps:** Update dependency @antelopejs/core to v1.24.12 ([#191](https://github.com/AntelopeJS/mongodb/pull/191))
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.10.16 ([#188](https://github.com/AntelopeJS/mongodb/pull/188))
+- **deps:** Update dependency @types/node to ^22.20.7 ([#193](https://github.com/AntelopeJS/mongodb/pull/193))
+- **deps:** Update dependency @types/chai to v5 ([#195](https://github.com/AntelopeJS/mongodb/pull/195))
+- **deps:** Update dependency mongodb-memory-server-core to v11 ([#196](https://github.com/AntelopeJS/mongodb/pull/196))
+- **deps:** Update dependency @antelopejs/core to v1.25.3 ([#199](https://github.com/AntelopeJS/mongodb/pull/199))
+- **deps:** Update antelopejs tooling configs ([#200](https://github.com/AntelopeJS/mongodb/pull/200))
+- **deps:** Update antelopejs packages ([#205](https://github.com/AntelopeJS/mongodb/pull/205))
+- Promote work/2026-12-06-fix-the-bugs-and-gaps-found-in-the-2026-93556d1c to main ([#207](https://github.com/AntelopeJS/mongodb/pull/207))
+
+### ✅ Tests
+
+- **schema-readiness:** Wait for the index build retry with a deadline that outlasts its backoff ([#197](https://github.com/AntelopeJS/mongodb/pull/197))
+
+#### ⚠️ Breaking Changes
+
+- **deps:** Require Node.js 20.19 for the mongodb driver 7 ([#202](https://github.com/AntelopeJS/mongodb/pull/202))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v1.8.15
 
 [compare changes](https://github.com/AntelopeJS/mongodb/compare/v1.8.14...v1.8.15)
