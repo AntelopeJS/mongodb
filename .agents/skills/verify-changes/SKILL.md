@@ -22,7 +22,7 @@ This skill names no script or path the repository can change. Read them from the
 | Any file | `pnpm exec oxlint <files>` and `pnpm exec oxfmt --check <files>` on the files you changed. |
 | A type, a signature or an export | The `typecheck` script of the package you changed, such as `pnpm --filter <package> run typecheck` in a workspace. |
 | Behaviour | The one test file that covers it. See [Run one test file](#run-one-test-file). |
-| A `.vue` file | ESLint on the files you changed, `pnpm exec eslint <files>`, when the package lints with ESLint. |
+| A file the package lints with ESLint: a `.vue` file, or any source or `.css` file of a DMS `frontend-vue` layer | ESLint on the files you changed, `pnpm exec eslint <files>`, from that package. |
 | A lint directive, `@ts-expect-error` or `SAFETY:` comment | `pnpm run suppressions`. After you remove one, run `pnpm run suppressions:update` and commit `guardrails.suppressions.json`. |
 | A file `antelopejs-sync` writes | Nothing by hand. Change `@antelopejs/tooling-configs` instead, then run `pnpm run sync:check`. |
 
