@@ -22,7 +22,7 @@ importers:
         version: 4.5.0
       mongodb:
         specifier: ^7.0.0
-        version: 7.8.0(socks@2.8.10)
+        version: 7.9.0(socks@2.8.10)
       mongodb-connection-string-url:
         specifier: ^7.0.2
         version: 7.0.3
@@ -2096,8 +2096,8 @@ packages:
       socks:
         optional: true
 
-  mongodb@7.8.0:
-    resolution: {integrity: sha512-p2NKagbQ41+daACG/ZSvhTzeAo+DoEyWE9Cmpf/SyP3pTC43+X0mwKE/44PpKtCxp5wOxnXz+t2pXEZRSkt9Yg==}
+  mongodb@7.9.0:
+    resolution: {integrity: sha512-HfpNb8qmfmNxno+Ml5JgHn/nyshK+8xF4ESLCXedRKuGLGRyAvkjcpjk19T2Q+rqC6/FlnZKll4if21R6xs/Tg==}
     engines: {node: '>=20.19.0'}
     peerDependencies:
       '@aws-sdk/credential-providers': ^3.806.0
@@ -2794,7 +2794,7 @@ snapshots:
 
   '@antelopejs/interface-mongodb@0.0.9(socks@2.8.10)':
     dependencies:
-      mongodb: 7.8.0(socks@2.8.10)
+      mongodb: 7.9.0(socks@2.8.10)
     transitivePeerDependencies:
       - '@aws-sdk/credential-providers'
       - '@mongodb-js/zstd'
@@ -4480,7 +4480,7 @@ snapshots:
     optionalDependencies:
       socks: 2.8.10
 
-  mongodb@7.8.0(socks@2.8.10):
+  mongodb@7.9.0(socks@2.8.10):
     dependencies:
       '@mongodb-js/saslprep': 1.6.5
       bson: 7.3.4
