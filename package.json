@@ -58,7 +58,7 @@
     "uuid": "^11.1.1"
   },
   "devDependencies": {
-    "@antelopejs/core": "~1.25.0",
+    "@antelopejs/core": "~1.26.0",
     "@antelopejs/tooling-configs": "~0.11.0",
     "@types/chai": "^5.0.0",
     "@types/mocha": "^10.0.10",
