@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.9.1
+
+[compare changes](https://github.com/AntelopeJS/mongodb/compare/v1.9.0...v1.9.1)
+
+### 🩹 Fixes
+
+- **connection:** Load interface-mongodb through a guarded dynamic import ([#214](https://github.com/AntelopeJS/mongodb/pull/214))
+
+### 📖 Documentation
+
+- **readme:** Select version 1.9.0 in the install range ([#212](https://github.com/AntelopeJS/mongodb/pull/212))
+
+### 🏡 Chore
+
+- **deps:** Update dependency @antelopejs/core to v1.25.5 ([#211](https://github.com/AntelopeJS/mongodb/pull/211))
+- **deps:** Update dependency @antelopejs/tooling-configs to ~0.11.0 ([#206](https://github.com/AntelopeJS/mongodb/pull/206))
+- **deps:** Update dependency mongodb to v7.8.0 [security] ([#213](https://github.com/AntelopeJS/mongodb/pull/213))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v1.9.0
 
 [compare changes](https://github.com/AntelopeJS/mongodb/compare/v1.8.15...v1.9.0)
