@@ -1,4 +1,3 @@
-import { internal } from "@antelopejs/interface-mongodb";
 import {
   type Collection,
   type Db,
@@ -29,6 +28,9 @@ const COLLECTION_OPTIONS = {
 let configuredDatabase: string | undefined;
 let atomicDatabase: Db | undefined;
 let connectedClient: MongoClient | undefined;
+let registeredInternal:
+  | typeof import("@antelopejs/interface-mongodb").internal
+  | undefined;
 let resolveDatabase: (db: Db) => void = () => undefined;
 let databasePromise = PendingDatabase();
 
@@ -51,8 +53,10 @@ export async function Connect(
   if (IsExternal()) {
     return;
   }
+  const { internal } = await import("@antelopejs/interface-mongodb");
   internal.connected = true;
   internal.SetClient(mongoClient);
+  registeredInternal = internal;
   atomicDatabase = new MongoClient(url, {
     ...options,
     retryWrites: false,
@@ -68,10 +72,11 @@ export async function Disconnect() {
     databasePromise = PendingDatabase();
   }
   connectedClient = undefined;
-  if (internal.connected) {
-    internal.connected = false;
-    void internal.UnsetClient();
+  if (registeredInternal?.connected) {
+    registeredInternal.connected = false;
+    void registeredInternal.UnsetClient();
   }
+  registeredInternal = undefined;
   configuredDatabase = undefined;
 }
 
