@@ -18,7 +18,9 @@
     "url": "git+https://github.com/AntelopeJS/mongodb.git"
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/test",
+    "!dist/test-external"
   ],
   "main": "dist/index.js",
   "publishConfig": {
@@ -26,7 +28,7 @@
     "provenance": true
   },
   "scripts": {
-    "build": "rimraf dist && tsc",
+    "build": "rimraf dist && antelopejs-tsc",
     "format": "oxfmt .",
     "lint:fix": "oxlint --fix",
     "lint": "oxlint",
@@ -41,7 +43,7 @@
     "size": "antelopejs-check-size",
     "sync": "antelopejs-sync",
     "sync:check": "antelopejs-sync --check",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "antelopejs-tsc --noEmit",
     "suppressions": "antelopejs-suppressions",
     "suppressions:update": "antelopejs-suppressions --update",
     "ci:gates": "npx -y --loglevel=error github:AntelopeJS/.github#v2 docs skills extra module-locks secrets"
