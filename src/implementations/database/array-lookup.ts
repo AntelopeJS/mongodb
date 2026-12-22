@@ -20,9 +20,17 @@ export interface ArrayLookupPlan {
   match: Document;
 }
 
+const KEYS = "keys";
+const ROWS = "rows";
+
+/** `array` as read, or the error `$in` throws when it is no array: a join would answer no row instead. */
+function RefuseNonArray(array: string): Document {
+  return { $cond: [{ $in: ["$_id", array] }, array, array] };
+}
+
 /**
  * A `get` or `getAll` inside a `map` over an array: `$lookup` variables do not reach a `$map`, so
- * one `$lookup` reads every element's match with `$in`, and a `$filter` picks each element's.
+ * one `$lookup` joins every element's match, and a `$filter` picks each element's.
  * Refused on an external collection, whose raw documents this would answer.
  */
 export function ArrayLookup(
@@ -44,9 +52,23 @@ export function ArrayLookup(
           ),
         );
   const array = Temporary("arr");
+  const variable = `$$${array}`;
+  const join: Document = {
+    from: right.collection,
+    pipeline: [
+      ...right.initialFilter,
+      { $match: { $expr: { $in: [`$${matchField}`, variable] } } },
+    ],
+    as: ROWS,
+  };
+  const isDotted = matchField.includes(".");
+  if (!isDotted) {
+    join.localField = KEYS;
+    join.foreignField = matchField;
+  }
   const picked = {
     $filter: {
-      input: `$${as}`,
+      input: { $ifNull: [{ $first: `$${as}.${ROWS}` }, []] },
       as: "bdoc",
       cond: { $eq: [`$$bdoc.${matchField}`, key] },
     },
@@ -58,7 +80,9 @@ export function ArrayLookup(
         let: { [array]: source },
         pipeline: [
           ...right.initialFilter,
-          { $match: { $expr: { $in: [`$${matchField}`, `$$${array}`] } } },
+          { $limit: 1 },
+          { $replaceRoot: { newRoot: { [KEYS]: RefuseNonArray(variable) } } },
+          { $lookup: join },
         ],
         as,
       },
