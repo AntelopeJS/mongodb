@@ -268,6 +268,22 @@ describe("comparisons whose operand converts as the stored values do", () => {
     erp = await RegisterErp();
   });
 
+  it("breaks the ties of a sort on converted values by an earlier sort on stored ones", async () => {
+    const rows = await Table("orders")
+      .orderBy("_id", "desc")
+      .orderBy("customerId", "asc")
+      .slice(0, 40)
+      .pluck("_id")
+      .run();
+    const expected = await Native("orders", [
+      { $set: { customerId: { $toString: "$customerId" } } },
+      { $sort: { customerId: 1, _id: -1 } },
+      { $limit: 40 },
+      { $project: { _id: { $toString: "$_id" } } },
+    ]);
+    expect(rows).to.deep.equal(expected);
+  });
+
   it("finds a stored Decimal128 by the number its read answers", async () => {
     const total = await Table("orders")
       .filter((row) => row.key("total").eq(11.1))

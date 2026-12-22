@@ -27,6 +27,9 @@ export type TableReader = (
   context: DecodingContext,
 ) => Promise<AggregationPipeline | undefined>;
 
+/** The stages after which the keys of an earlier `orderBy` still break the ties of the next one. */
+const KEEPS_SORT = new Set(["orderBy", "filter"]);
+
 function buildRightStages(
   stage: QueryStage<"union" | "join" | "lookup">,
 ): QueryStage[] {
@@ -130,6 +133,9 @@ export class AggregationPipeline extends PipelineCore {
         const callback = this[stageCallback];
         if (!isCallable(callback)) {
           continue;
+        }
+        if (!KEEPS_SORT.has(stage.stage)) {
+          this.currentSort = undefined;
         }
         await callback.apply(this, [stage]);
       }
