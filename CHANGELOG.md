@@ -1,5 +1,31 @@
 # Changelog
 
+## v1.9.2
+
+[compare changes](https://github.com/AntelopeJS/mongodb/compare/v1.9.1...v1.9.2)
+
+### 🔥 Performance
+
+- **database:** Read an array of ids through the index ([#224](https://github.com/AntelopeJS/mongodb/pull/224))
+
+### 📦 Build
+
+- Compile with TypeScript 7 and leave compiled tests out of the package ([#223](https://github.com/AntelopeJS/mongodb/pull/223))
+
+### 🏡 Chore
+
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.11.7 ([#215](https://github.com/AntelopeJS/mongodb/pull/215))
+- **deps:** Update dependency @antelopejs/core to ~1.26.0 ([#216](https://github.com/AntelopeJS/mongodb/pull/216))
+- **deps:** Update dependency mongodb to v7.9.0 [security] ([#217](https://github.com/AntelopeJS/mongodb/pull/217))
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.11.8 ([#218](https://github.com/AntelopeJS/mongodb/pull/218))
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.11.9 ([#220](https://github.com/AntelopeJS/mongodb/pull/220))
+- **deps:** Update antelopejs packages ([#219](https://github.com/AntelopeJS/mongodb/pull/219))
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.11.10 ([#221](https://github.com/AntelopeJS/mongodb/pull/221))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v1.9.1
 
 [compare changes](https://github.com/AntelopeJS/mongodb/compare/v1.9.0...v1.9.1)
