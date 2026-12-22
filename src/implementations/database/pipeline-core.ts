@@ -40,6 +40,13 @@ export type QueryAnswer = BsonValue | unknown[];
 /** What a cursor yields for one row: the row's value, or its change event on a change stream. */
 export type CursorValue = BsonValue | ReturnType<typeof ToChangeEvent>;
 
+interface SortStage {
+  $sort: Record<string, number>;
+}
+
+/** The most keys MongoDB takes in one `$sort`; past it, chained orders drop their earliest keys. */
+const MAX_SORT_KEYS = 32;
+
 /** Kills the server cursor `cursor` still names, if any; one the driver killed or exhausted names none. */
 async function KillServerCursor(
   collection: Collection,
@@ -95,6 +102,12 @@ export class PipelineCore {
 
   public readonly initialFilter: Document[];
   public readonly pipeline: Document[];
+
+  /**
+   * The `$sort` stage of the pipeline whose keys still order its rows. The next `orderBy` replaces it
+   * by one `$sort` that ranks on its own keys first, then breaks ties on these.
+   */
+  protected currentSort?: SortStage;
 
   public constructor(source: PipelineSource) {
     this.schemaId = source.schemaId;
@@ -341,13 +354,20 @@ export class PipelineCore {
     assert(!this.isChangeStream, "OrderBy not supported in change streams");
     const index = this.resolveQueriedIndex(stage.options.index);
     const direction = stage.options.direction === "desc" ? -1 : 1;
-    const fields = index.fields.map((field): [string, number] => [
-      this.getField(field),
-      direction,
-    ]);
-    this.pipeline.push({
-      $sort: Object.fromEntries(fields),
-    });
+    const keys = new Map(
+      index.fields.map((field) => [this.getField(field), direction]),
+    );
+    const earlier = this.currentSort;
+    if (earlier) {
+      this.pipeline.splice(this.pipeline.indexOf(earlier), 1);
+      for (const [path, order] of Object.entries(earlier.$sort)) {
+        if (keys.size < MAX_SORT_KEYS && !keys.has(path)) {
+          keys.set(path, order);
+        }
+      }
+    }
+    this.currentSort = { $sort: Object.fromEntries(keys) };
+    this.pipeline.push(this.currentSort);
     return this;
   }
 
