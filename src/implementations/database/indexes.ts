@@ -1,11 +1,11 @@
 import assert from "node:assert";
-import { MongoBulkWriteError, MongoServerError } from "mongodb";
+import { type Document, MongoBulkWriteError, MongoServerError } from "mongodb";
 import { Logging } from "@antelopejs/interface-core/logging";
 import { DuplicateKeyError } from "@antelopejs/interface-database";
 import type { IndexDefinition } from "@antelopejs/interface-database/schema";
 
 import { FindIndex } from "./schema";
-import { INSTANCE_INDEX_SUFFIX, PRIMARY_KEY } from "./utils";
+import { INSTANCE_INDEX_SUFFIX, isDocument, PRIMARY_KEY } from "./utils";
 
 const SINGLE_FIELD = 1;
 const DUPLICATE_KEY_CODE = 11000;
@@ -49,6 +49,16 @@ export function SingleIndexField(index: ResolvedIndex): string {
     `Index "${index.indexId}" spans ${index.fields.length} fields, but this operation needs a single-field index`,
   );
   return index.fields[0];
+}
+
+/**
+ * The `$match` of the rows whose `field` equals one of `keys`. `$in` refuses a record that starts
+ * with a name such as `$price`, so each key of a list with an object gets its own `$eq`.
+ */
+export function MatchKeys(field: string, keys: readonly unknown[]): Document {
+  return keys.some((key) => isDocument(key) && !(key instanceof Date))
+    ? { $or: keys.map((key) => ({ [field]: { $eq: key } })) }
+    : { [field]: { $in: keys } };
 }
 
 export function WarnIfNotCrossInstance(index: ResolvedIndex) {

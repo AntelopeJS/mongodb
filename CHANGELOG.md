@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.9.3
+
+[compare changes](https://github.com/AntelopeJS/mongodb/compare/v1.9.2...v1.9.3)
+
+### 🩹 Fixes
+
+- **orderBy:** List rows that share the sorted value once across pages ([#226](https://github.com/AntelopeJS/mongodb/pull/226))
+- **database:** Read the field names of a record in a query as plain data ([#227](https://github.com/AntelopeJS/mongodb/pull/227))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v1.9.2
 
 [compare changes](https://github.com/AntelopeJS/mongodb/compare/v1.9.1...v1.9.2)
