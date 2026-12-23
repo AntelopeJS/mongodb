@@ -4,6 +4,7 @@ import {
   type CollectionInfo,
   type Db,
   type Document,
+  type IndexDescriptionInfo,
   MongoServerError,
 } from "mongodb";
 
@@ -46,6 +47,8 @@ export interface CollectionFacts {
   validator?: ValidatorSchema;
   /** The key patterns of the collection's indexes, as field lists. */
   indexes: string[][];
+  /** The fields each index can sort the whole collection on, in one direction. */
+  sortKeys: string[][];
   /** The `_id` index's first and last entries; absent for an empty collection or no index. */
   ends?: [IdEnd, IdEnd];
   sample: SampledType[];
@@ -158,9 +161,26 @@ async function ReadSample(collection: Collection): Promise<SampledType[]> {
   }));
 }
 
-async function ReadIndexes(collection: Collection): Promise<string[][]> {
-  const indexes = await collection.indexes();
-  return indexes.map((index) => Object.keys(index.key));
+/**
+ * The leading fields of an index that share one direction. MongoDB sorts a whole collection through
+ * no index that leaves documents out, is hidden, or has a collation of its own.
+ */
+function SortKey(index: IndexDescriptionInfo): string[] {
+  if (
+    index.sparse ||
+    index.partialFilterExpression ||
+    index.hidden ||
+    index.collation
+  ) {
+    return [];
+  }
+  const keys = Object.entries(index.key);
+  const end = keys.findIndex(
+    ([, direction]) =>
+      direction !== keys[0][1] ||
+      (direction !== ASCENDING && direction !== DESCENDING),
+  );
+  return keys.slice(0, end < 0 ? keys.length : end).map(([field]) => field);
 }
 
 /** A listing entry's kind: a time-series collection and a view have no `_id` index. */
@@ -222,11 +242,13 @@ async function ReadFacts(
   const kind = KindOf(info);
   const collection = db.collection(info.name);
   const keyed = kind === "collection";
+  const indexes = kind === "view" ? [] : await collection.indexes();
   return {
     name: info.name,
     kind,
     validator: ValidatorOf(info),
-    indexes: kind === "view" ? [] : await ReadIndexes(collection),
+    indexes: indexes.map((index) => Object.keys(index.key)),
+    sortKeys: indexes.map(SortKey),
     ends: keyed ? await ReadEnds(collection) : undefined,
     sample: await ReadSample(collection),
   };

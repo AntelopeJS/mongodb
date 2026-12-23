@@ -1,19 +1,17 @@
 import type { Document } from "mongodb";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
-import { type ExternalCollection, LeadsAnIndex } from "./external-descriptor";
+import { type ExternalCollection, Leads } from "./external-descriptor";
 import type { ResolvedIndex } from "./indexes";
 import { PRIMARY_KEY, Temporary } from "./utils";
 
 /** Reading a row by its `_id` costs about as much as fetching this many skipped rows. */
 const SKIPPED_ROWS_PER_LOOKUP = 10;
 
-/** A query on a table, as far as the stages decoded so far. */
 interface TableQuery {
   collection: string;
   pipeline: Document[];
   instanceId: string | typeof CROSS_INSTANCE | undefined;
-  /** The collection the query reads on an external instance. */
   external?: { collection: ExternalCollection };
 }
 
@@ -32,7 +30,7 @@ export function SortsWithoutId(
   index: ResolvedIndex,
 ): boolean {
   const isServed = query.external
-    ? LeadsAnIndex(query.external.collection, index.fields)
+    ? query.external.collection.sortKeys.some((key) => Leads(key, index.fields))
     : index.definition?.unique === true && query.instanceId !== CROSS_INSTANCE;
   return isServed && AnswerStoredRows(query.pipeline);
 }
