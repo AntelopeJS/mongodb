@@ -168,6 +168,24 @@ describe("duplicate keys", () => {
     expect((await members().get("f").run())?.email).to.equal("f@example.test");
   });
 
+  it("refuses a replacement that would give two rows one unique key", async () => {
+    const rows = [member("k"), member("k2")];
+    await members().insert(rows).run();
+
+    const refusal = await members()
+      .getAll(["k", "k2"])
+      .replace({ email: "k@example.org" })
+      .run()
+      .catch((error: unknown) => error);
+
+    expect(IsDuplicateKeyError(refusal)).to.equal(true);
+    const emails = rows.map((row) => row.email);
+    expect(
+      await members().getAll(emails, "byEmail").count().run(),
+      "the row that hit the duplicate keeps its content",
+    ).to.equal(1);
+  });
+
   it("refuses an atomic mutation that would duplicate a unique key", async () => {
     await members()
       .insert([
