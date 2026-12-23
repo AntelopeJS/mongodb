@@ -96,6 +96,7 @@ const users = client.db("my-project").collection("users");
 - Each schema table is one collection, `<schemaId>__<table>`, that every instance of the schema shares. Each document stores its instance in `_instance`.
 - `_id` is unique across instances, so use globally unique record identities.
 - Each declared index `<name>` becomes a MongoDB index `<name>__i__id`. Its first field is `_instance` and its last field is `_id`. An index declared with `crossInstance: true` also gets an index `<name>__id` without `_instance`, for `CROSS_INSTANCE` queries. Without it, those queries still work, but they cannot use an index and log a warning once per index.
+- Each table also gets an index `_instance` on that field alone. It serves the queries of one instance that no declared index serves.
 - `orderBy` breaks its ties on `_id`, so the pages of one sort list each row once. The `_id` at the end of each index lets that index serve the sort.
 - An index declared with `unique: true` becomes a unique index `<name>__i` without `_id`, so a key is unique per instance. A sort on it inside one instance has no ties. The cross-instance index is never unique. A change of the flag rebuilds the index. The creation of a unique index fails while the instance holds duplicates. Schema initialization then logs the error and retries until you remove them.
 - When MongoDB refuses a write for a duplicate key (code 11000), on `_id` or on a unique index, the module throws the `DuplicateKeyError` of the interface with the declared index name and fields.

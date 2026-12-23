@@ -224,7 +224,7 @@ describe("instance-prefixed indexes: index synchronization", () => {
     });
   });
 
-  it("adds the single-field instance index only to tables without declared indexes", async () => {
+  it("adds the single-field instance index to tables with and without declared indexes", async () => {
     await dropPeopleCollection(UNINDEXED_SCHEMA_ID);
     const unindexed: SchemaDefinition = {
       [TABLE]: { fields: {}, indexes: {} },
@@ -236,9 +236,9 @@ describe("instance-prefixed indexes: index synchronization", () => {
       [PRIMARY_INDEX]: { _id: 1 },
       [INSTANCE_INDEX]: { _instance: 1 },
     });
-    expect(await indexKeysByName(SCHEMA_ID)).not.to.have.any.keys(
-      INSTANCE_INDEX,
-    );
+    expect((await indexKeysByName(SCHEMA_ID))[INSTANCE_INDEX]).to.deep.equal({
+      _instance: 1,
+    });
   });
 
   it("adds the unprefixed index only for crossInstance indexes", async () => {
@@ -270,6 +270,7 @@ describe("instance-prefixed indexes: index synchronization", () => {
     const keys = await indexKeysByName(CONCURRENT_SCHEMA_ID);
     expect(keys).to.have.all.keys(
       PRIMARY_INDEX,
+      INSTANCE_INDEX,
       ...["category", "badge"].map(tieBreakIndexName),
       ...["email", "age", "byNickname", "fullName", "category", "skills"].map(
         prefixedIndexName,
@@ -312,7 +313,11 @@ describe("instance-prefixed indexes: index synchronization", () => {
     );
 
     const keys = await indexKeysByName(SHARED_FIELDS_SCHEMA_ID);
-    expect(keys).to.have.all.keys(PRIMARY_INDEX, prefixedIndexName("email"));
+    expect(keys).to.have.all.keys(
+      PRIMARY_INDEX,
+      INSTANCE_INDEX,
+      prefixedIndexName("email"),
+    );
   });
 });
 
@@ -403,6 +408,15 @@ describe("instance-prefixed indexes: query plans", () => {
 
     expect(await usedIndexes(query)).to.deep.equal([
       tieBreakIndexName("badge"),
+    ]);
+  });
+
+  it("reads the rows of a scoped orderBy no index serves through the instance index", async () => {
+    const query = schema.instance(TENANT).table(TABLE).orderBy("firstName");
+
+    expect(await usedIndexes(query)).to.have.members([
+      BLOCKING_SORT,
+      INSTANCE_INDEX,
     ]);
   });
 

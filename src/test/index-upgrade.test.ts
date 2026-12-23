@@ -170,6 +170,7 @@ describe("a start on the indexes of the published version", () => {
     expect(await currentIndexes()).to.deep.equal(
       new Map([
         ["_id_", ["_id"]],
+        ["_instance", ["_instance"]],
         ["status__i__id", ["_instance", "status", "_id"]],
         ["status__id", ["status", "_id"]],
         ["code__i", ["_instance", "code"]],

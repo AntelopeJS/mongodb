@@ -72,11 +72,7 @@ export function declaredFields(key: string[]): string[] {
 
 /** The physical indexes `InitializeSchema` is meant to leave for a table declaration. */
 function wantedIndexes(indexes: Record<string, IndexDefinition>): WantedIndex[] {
-  const declared = Object.entries(indexes);
-  if (declared.length === 0) {
-    return [{ key: [INSTANCE_FIELD], unique: false }];
-  }
-  return declared.flatMap(([indexId, index]) => {
+  const declared = Object.entries(indexes).flatMap(([indexId, index]) => {
     const fields = index.fields ?? [indexId];
     const instancePrefixed = index.unique
       ? { key: [INSTANCE_FIELD, ...fields], unique: true }
@@ -85,6 +81,7 @@ function wantedIndexes(indexes: Record<string, IndexDefinition>): WantedIndex[] 
       ? [instancePrefixed, { key: [...fields, PRIMARY_KEY], unique: false }]
       : [instancePrefixed];
   });
+  return [{ key: [INSTANCE_FIELD], unique: false }, ...declared];
 }
 
 function sameIndex(left: WantedIndex, right: WantedIndex): boolean {

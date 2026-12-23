@@ -16,7 +16,6 @@ import {
 } from "./implementations/database/utils";
 import { IsExternal } from "./config";
 
-const INSTANCE_INDEX = "_instance";
 const BOOKKEEPING_INDEX = "schemaId_instanceId";
 const NAMESPACE_EXISTS_CODE = 48;
 const UNAUTHORIZED_CODE = 13;
@@ -126,10 +125,20 @@ export interface SchemaDefinition {
 interface PhysicalIndex {
   name: string;
   /** The name of the same declared index with `_id` as its last key, or without it when this one has it. */
-  otherName: string;
+  otherName?: string;
   fields: string[];
   isUnique: boolean;
 }
+
+/**
+ * Serves the queries of one instance that no declared index serves. It reads the rows in the order
+ * they were stored, where a declared index would fetch them in the order of its own keys.
+ */
+const INSTANCE_INDEX: PhysicalIndex = {
+  name: "_instance",
+  fields: [INSTANCE_FIELD],
+  isUnique: false,
+};
 
 type ExistingIndex = Awaited<ReturnType<Collection["indexes"]>>[number];
 
@@ -308,15 +317,19 @@ async function createIndexesTogether(
  * the one before always finds an index on the declared fields. Only an index that holds the name of
  * a missing one goes first, since MongoDB refuses to build a second index under a name.
  */
-async function syncSecondaryIndexes(
+async function syncIndexes(
   collection: Collection,
   table: TableDefinition,
-  existing: ExistingIndex[],
   signal?: AbortSignal,
 ) {
-  const wantedIndexes = Object.entries(table.indexes).flatMap(
-    ([indexId, index]) => physicalIndexes(indexId, index),
-  );
+  const existing = await collection.indexes();
+  signal?.throwIfAborted();
+  const wantedIndexes = [
+    INSTANCE_INDEX,
+    ...Object.entries(table.indexes).flatMap(([indexId, index]) =>
+      physicalIndexes(indexId, index),
+    ),
+  ];
   const missing = wantedIndexes.filter(
     (wanted) => !existing.some((index) => servesWanted(index, wanted)),
   );
@@ -340,20 +353,6 @@ async function syncSecondaryIndexes(
   );
 }
 
-async function ensureInstanceIndex(
-  collection: Collection,
-  existing: ExistingIndex[],
-) {
-  const hasInstanceIndex = existing.some(
-    (index) =>
-      index.name === INSTANCE_INDEX ||
-      (Object.keys(index.key).length === 1 && index.key[INSTANCE_FIELD]),
-  );
-  if (!hasInstanceIndex) {
-    await collection.createIndex([INSTANCE_FIELD], { name: INSTANCE_INDEX });
-  }
-}
-
 async function initializeTable(
   db: Db,
   mongoCollection: string,
@@ -363,14 +362,7 @@ async function initializeTable(
 ) {
   signal?.throwIfAborted();
   await ensureCollection(db, mongoCollection, existingCollections);
-  const collection = db.collection(mongoCollection);
-  const existing = await collection.indexes();
-  signal?.throwIfAborted();
-  if (Object.keys(table.indexes).length > 0) {
-    await syncSecondaryIndexes(collection, table, existing, signal);
-    return;
-  }
-  await ensureInstanceIndex(collection, existing);
+  await syncIndexes(db.collection(mongoCollection), table, signal);
 }
 
 export async function InitializeSchema(
