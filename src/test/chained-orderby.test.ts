@@ -100,6 +100,28 @@ describe("chained orderBy", () => {
     expect(pages).to.deep.equal(["afe", "hdg", "bc"]);
   });
 
+  for (const [level, time, pages] of [
+    ["asc", "asc", ["eha", "fbc", "dg"]],
+    ["asc", "desc", ["fah", "egd", "cb"]],
+    ["desc", "asc", ["bcd", "geh", "af"]],
+    ["desc", "desc", ["gdc", "bfa", "he"]],
+  ] as const) {
+    it(`pages rows that tie on level ${level} and time ${time} by both, then by _id`, async () => {
+      const read: string[] = [];
+      for (let offset = 0; offset < ROWS.length; offset += PAGE) {
+        read.push(
+          await Ids(
+            table()
+              .orderBy("time", time)
+              .orderBy("level", level)
+              .slice(offset, PAGE),
+          ),
+        );
+      }
+      expect(read).to.deep.equal(pages);
+    });
+  }
+
   it("orders a field named twice by its last direction, not its first", async () => {
     expect(
       await Ids(

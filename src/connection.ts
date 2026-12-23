@@ -11,10 +11,11 @@ import {
   collectionName,
   INSTANCE_FIELD,
   instanceIndexName,
+  PRIMARY_KEY,
+  tieBreakIndexName,
 } from "./implementations/database/utils";
 import { IsExternal } from "./config";
 
-const INSTANCE_INDEX = "_instance";
 const BOOKKEEPING_INDEX = "schemaId_instanceId";
 const NAMESPACE_EXISTS_CODE = 48;
 const UNAUTHORIZED_CODE = 13;
@@ -123,17 +124,18 @@ export interface SchemaDefinition {
 
 interface PhysicalIndex {
   name: string;
+  formerName?: string;
   fields: string[];
   isUnique: boolean;
 }
 
-type ExistingIndex = Awaited<ReturnType<Collection["indexes"]>>[number];
+const INSTANCE_INDEX: PhysicalIndex = {
+  name: "_instance",
+  fields: [INSTANCE_FIELD],
+  isUnique: false,
+};
 
-interface ExistingIndexes {
-  all: ExistingIndex[];
-  byName: Map<string, ExistingIndex>;
-  byFields: Map<string, ExistingIndex>;
-}
+type ExistingIndex = Awaited<ReturnType<Collection["indexes"]>>[number];
 
 function isServerError(err: unknown, code: number): err is MongoServerError {
   return err instanceof MongoServerError && err.code === code;
@@ -169,6 +171,27 @@ async function ensureCollection(
 }
 
 /**
+ * `_id` ends the keys of an index that is not unique, so the index serves a sort that breaks its
+ * ties on `_id`. It has a name of its own, so it can stand beside the index without `_id` that
+ * versions up to 1.9.2 build.
+ */
+function physicalIndex(
+  name: string,
+  fields: string[],
+  isUnique: boolean,
+): PhysicalIndex {
+  const tieBreakName = tieBreakIndexName(name);
+  return isUnique || fields.includes(PRIMARY_KEY)
+    ? { name, formerName: tieBreakName, fields, isUnique }
+    : {
+        name: tieBreakName,
+        formerName: name,
+        fields: [...fields, PRIMARY_KEY],
+        isUnique,
+      };
+}
+
+/**
  * Uniqueness holds per instance, so only the instance-prefixed index enforces
  * it; the cross-instance one would refuse a key another instance holds.
  */
@@ -177,47 +200,39 @@ function physicalIndexes(
   index: IndexDefinition,
 ): PhysicalIndex[] {
   const fields = index.fields ?? [indexId];
-  const instancePrefixed = {
-    name: instanceIndexName(indexId),
-    fields: [INSTANCE_FIELD, ...fields],
-    isUnique: index.unique === true,
-  };
+  const instancePrefixed = physicalIndex(
+    instanceIndexName(indexId),
+    [INSTANCE_FIELD, ...fields],
+    index.unique === true,
+  );
   if (!index.crossInstance) {
     return [instancePrefixed];
   }
-  return [instancePrefixed, { name: indexId, fields, isUnique: false }];
+  return [instancePrefixed, physicalIndex(indexId, fields, false)];
 }
 
 function fieldsKey(fields: string[]): string {
   return fields.join(",");
 }
 
-async function listExistingIndexes(
-  collection: Collection,
-): Promise<ExistingIndexes> {
-  const existingIndexes = await collection.indexes();
-  return {
-    all: existingIndexes,
-    byName: new Map(
-      existingIndexes.map((index): [string, ExistingIndex] => [
-        String(index.name),
-        index,
-      ]),
-    ),
-    byFields: new Map(
-      existingIndexes.map((index): [string, ExistingIndex] => [
-        fieldsKey(Object.keys(index.key)),
-        index,
-      ]),
-    ),
-  };
+function declaredKey(fields: string[]): string {
+  return fieldsKey(
+    fields.at(-1) === PRIMARY_KEY ? fields.slice(0, -1) : fields,
+  );
 }
 
-async function dropIndexIfPresent(collection: Collection, name: string) {
-  try {
-    await collection.dropIndex(name);
-  } catch (err) {
-    if (!isServerError(err, INDEX_NOT_FOUND_CODE)) throw err;
+async function dropIndexesIfPresent(
+  collection: Collection,
+  indexes: ExistingIndex[],
+  signal?: AbortSignal,
+) {
+  for (const { name } of indexes) {
+    signal?.throwIfAborted();
+    try {
+      await collection.dropIndex(String(name));
+    } catch (err) {
+      if (!isServerError(err, INDEX_NOT_FOUND_CODE)) throw err;
+    }
   }
 }
 
@@ -247,36 +262,13 @@ function servesWanted(index: ExistingIndex, wanted: PhysicalIndex): boolean {
   );
 }
 
-/**
- * MongoDB keeps one index per key pattern: another index on the wanted fields
- * is dropped for the one with the declared uniqueness. Resolves whether the
- * wanted index still has to be created.
- */
-async function dropStaleIndexes(
-  collection: Collection,
-  wanted: PhysicalIndex,
-  existing: ExistingIndexes,
-): Promise<boolean> {
-  const existingByName = existing.byName.get(wanted.name);
-  if (existingByName) {
-    if (servesWanted(existingByName, wanted)) {
-      return false;
-    }
-    await dropIndexIfPresent(collection, wanted.name);
-  }
-  const existingByFields = existing.byFields.get(fieldsKey(wanted.fields));
-  const staleName = existingByFields?.name;
-  if (
-    existingByFields &&
-    staleName !== undefined &&
-    staleName !== wanted.name
-  ) {
-    if (servesWanted(existingByFields, wanted)) {
-      return false;
-    }
-    await dropIndexIfPresent(collection, staleName);
-  }
-  return true;
+function isReplacedBy(index: ExistingIndex, wanted: PhysicalIndex): boolean {
+  return (
+    index.name === wanted.name ||
+    index.name === wanted.formerName ||
+    (declaredKey(Object.keys(index.key)) === declaredKey(wanted.fields) &&
+      (index.unique === true) !== wanted.isUnique)
+  );
 }
 
 /**
@@ -310,37 +302,45 @@ async function createIndexesTogether(
   }
 }
 
-async function syncSecondaryIndexes(
+/**
+ * Builds the missing indexes before it drops those they replace, so a query of this version or of
+ * the one before always finds an index on the declared fields. Only an index that holds the name of
+ * a missing one goes first, since MongoDB refuses to build a second index under a name.
+ */
+async function syncIndexes(
   collection: Collection,
   table: TableDefinition,
-  existing: ExistingIndexes,
   signal?: AbortSignal,
 ) {
-  const wantedIndexes = Object.entries(table.indexes).flatMap(
-    ([indexId, index]) => physicalIndexes(indexId, index),
+  const existing = await collection.indexes();
+  signal?.throwIfAborted();
+  const wantedIndexes = [
+    INSTANCE_INDEX,
+    ...Object.entries(table.indexes).flatMap(([indexId, index]) =>
+      physicalIndexes(indexId, index),
+    ),
+  ];
+  const missing = wantedIndexes.filter(
+    (wanted) => !existing.some((index) => servesWanted(index, wanted)),
   );
-  const missing: PhysicalIndex[] = [];
-  for (const wanted of wantedIndexes) {
-    signal?.throwIfAborted();
-    if (await dropStaleIndexes(collection, wanted, existing)) {
-      missing.push(wanted);
-    }
-  }
-  await createIndexesTogether(collection, missing, signal);
-}
-
-async function ensureInstanceIndex(
-  collection: Collection,
-  existing: ExistingIndexes,
-) {
-  const hasInstanceIndex = existing.all.some(
+  const replaced = existing.filter(
     (index) =>
-      index.name === INSTANCE_INDEX ||
-      (Object.keys(index.key).length === 1 && index.key[INSTANCE_FIELD]),
+      wantedIndexes.some((wanted) => isReplacedBy(index, wanted)) &&
+      !wantedIndexes.some((wanted) => servesWanted(index, wanted)),
   );
-  if (!hasInstanceIndex) {
-    await collection.createIndex([INSTANCE_FIELD], { name: INSTANCE_INDEX });
-  }
+  const holdsWantedName = (index: ExistingIndex) =>
+    missing.some((wanted) => index.name === wanted.name);
+  await dropIndexesIfPresent(
+    collection,
+    replaced.filter(holdsWantedName),
+    signal,
+  );
+  await createIndexesTogether(collection, missing, signal);
+  await dropIndexesIfPresent(
+    collection,
+    replaced.filter((index) => !holdsWantedName(index)),
+    signal,
+  );
 }
 
 async function initializeTable(
@@ -352,14 +352,7 @@ async function initializeTable(
 ) {
   signal?.throwIfAborted();
   await ensureCollection(db, mongoCollection, existingCollections);
-  const collection = db.collection(mongoCollection);
-  const existing = await listExistingIndexes(collection);
-  signal?.throwIfAborted();
-  if (Object.keys(table.indexes).length > 0) {
-    await syncSecondaryIndexes(collection, table, existing, signal);
-    return;
-  }
-  await ensureInstanceIndex(collection, existing);
+  await syncIndexes(db.collection(mongoCollection), table, signal);
 }
 
 export async function InitializeSchema(

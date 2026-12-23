@@ -16,7 +16,7 @@ import { GetCollection } from "../../connection";
 import { ToChangeEvent } from "./change-event";
 import { RequirePreImages } from "./instance-scope";
 import type { BsonDocument, BsonValue } from "./external-read";
-import type { DecodingContext } from "./utils";
+import { type DecodingContext, PRIMARY_KEY } from "./utils";
 import { DecodeFunction, DecodeValue } from "./expression";
 
 /** What a pipeline reads: its table and collection, the stages it starts from, and the context it decodes in. */
@@ -350,10 +350,19 @@ export class PipelineCore {
     return this;
   }
 
+  protected endsSortWithId(index: ResolvedIndex): boolean {
+    return !index.fields.includes(PRIMARY_KEY);
+  }
+
+  /**
+   * Orders the rows on the index, then on the keys of the earlier `orderBy` calls, then on `_id`, so
+   * every page of one sort reads the same order. A key after `_id` never counts, as no two rows share it.
+   */
   protected stage_orderBy(stage: QueryStage<"orderBy">) {
     assert(!this.isChangeStream, "OrderBy not supported in change streams");
     const index = this.resolveQueriedIndex(stage.options.index);
     const direction = stage.options.direction === "desc" ? -1 : 1;
+    const id = this.getField(PRIMARY_KEY);
     const keys = new Map(
       index.fields.map((field) => [this.getField(field), direction]),
     );
@@ -361,10 +370,13 @@ export class PipelineCore {
     if (earlier) {
       this.pipeline.splice(this.pipeline.indexOf(earlier), 1);
       for (const [path, order] of Object.entries(earlier.$sort)) {
-        if (keys.size < MAX_SORT_KEYS && !keys.has(path)) {
+        if (keys.size < MAX_SORT_KEYS - 1 && !keys.has(path)) {
           keys.set(path, order);
         }
       }
+    }
+    if (!keys.has(id) && (earlier || this.endsSortWithId(index))) {
+      keys.set(id, earlier?.$sort[id] ?? direction);
     }
     this.currentSort = { $sort: Object.fromEntries(keys) };
     this.pipeline.push(this.currentSort);

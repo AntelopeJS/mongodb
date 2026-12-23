@@ -7,6 +7,7 @@ import {
   collectionName,
   INSTANCE_FIELD,
   instanceIndexName,
+  tieBreakIndexName,
 } from "../implementations/database/utils";
 
 const SCHEMA_ID = "initialize-settle";
@@ -95,7 +96,7 @@ describe("InitializeSchema failure", () => {
     await db.dropCollection(name);
     expect(error).to.have.property("code", DUPLICATE_KEY_CODE);
     expect(indexes.map((index) => index.name)).to.include(
-      instanceIndexName("team"),
+      tieBreakIndexName(instanceIndexName("team")),
     );
   });
 

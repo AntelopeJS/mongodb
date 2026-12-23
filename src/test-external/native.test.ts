@@ -15,7 +15,11 @@ function Orders() {
   return erp.instance().table("orders");
 }
 
-async function LastPlanOver(field: string): Promise<string> {
+async function LastPlanOver(
+  collection: string,
+  stage: "$match" | "$sort",
+  field: string,
+): Promise<string> {
   const admin = await AdminClient();
   try {
     const [entry] = await admin
@@ -23,8 +27,8 @@ async function LastPlanOver(field: string): Promise<string> {
       .collection("system.profile")
       .find({
         user: `${WRITER_USER}@${CLIENT_DATABASE}`,
-        "command.aggregate": "orders",
-        [`command.pipeline.0.$match.${field}`]: { $exists: true },
+        "command.aggregate": collection,
+        [`command.pipeline.0.${stage}.${field}`]: { $exists: true },
       })
       .sort({ ts: -1 })
       .limit(1)
@@ -57,8 +61,18 @@ describe("comparisons an external collection's indexes serve", () => {
     expect(
       rows.every((row) => row.customerId === customer.toHexString()),
     ).to.equal(true);
-    expect(await LastPlanOver("customerId")).to.contain(
+    expect(await LastPlanOver("orders", "$match", "customerId")).to.contain(
       "IXSCAN { customerId: 1 }",
+    );
+  });
+
+  it("sorts on a field an index of the collection leads with through that index", async () => {
+    const customers = erp.instance().table("customers");
+    const rows = await customers.orderBy("email").slice(0, 10).run();
+
+    expect(rows).to.have.length(10);
+    expect(await LastPlanOver("customers", "$sort", "email")).to.contain(
+      "IXSCAN { email: 1 }",
     );
   });
 

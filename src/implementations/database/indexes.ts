@@ -5,9 +5,8 @@ import { DuplicateKeyError } from "@antelopejs/interface-database";
 import type { IndexDefinition } from "@antelopejs/interface-database/schema";
 
 import { FindIndex } from "./schema";
-import { INSTANCE_INDEX_SUFFIX } from "./utils";
+import { INSTANCE_INDEX_SUFFIX, PRIMARY_KEY } from "./utils";
 
-const PRIMARY_KEY = "_id";
 const SINGLE_FIELD = 1;
 const DUPLICATE_KEY_CODE = 11000;
 /** MongoDB's name for the primary key index of every collection. */

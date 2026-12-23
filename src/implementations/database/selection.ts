@@ -36,6 +36,7 @@ import {
   SingleIndexField,
   TypedWriteError,
 } from "./indexes";
+import { FetchFarPage, SortsWithoutId } from "./table-sort";
 import {
   collectionName,
   type DecodedOperand,
@@ -411,6 +412,15 @@ export class SelectionQuery extends AggregationPipeline {
       return this;
     }
     return super.stage_filter(stage);
+  }
+
+  protected override endsSortWithId(index: ResolvedIndex): boolean {
+    return super.endsSortWithId(index) && !SortsWithoutId(this, index);
+  }
+
+  protected override async stage_slice(stage: QueryStage<"slice">) {
+    await super.stage_slice(stage);
+    this.pipeline.push(...FetchFarPage(this));
   }
 
   protected override stage_orderBy(stage: QueryStage<"orderBy">) {

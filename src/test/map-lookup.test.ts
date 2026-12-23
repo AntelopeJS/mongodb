@@ -182,7 +182,7 @@ describe("a key lookup inside a map over an array", () => {
 
     await storeArticle({ tags: ["group-1", "group-2"] });
     const byGroup = await lookupStats(tagsBy("group"));
-    assert.ok(byGroup.indexes.includes("group__i"), byGroup.indexes.join());
+    assert.ok(byGroup.indexes.includes("group__i__id"), byGroup.indexes.join());
     assert.ok(byGroup.examined < TAG_COUNT, `examined ${byGroup.examined}`);
   });
 
