@@ -36,7 +36,7 @@ import {
   SingleIndexField,
   TypedWriteError,
 } from "./indexes";
-import { SortsWithoutId } from "./table-sort";
+import { FetchFarPage, SortsWithoutId } from "./table-sort";
 import {
   collectionName,
   type DecodedOperand,
@@ -416,6 +416,11 @@ export class SelectionQuery extends AggregationPipeline {
 
   protected override breaksTies(index: ResolvedIndex): boolean {
     return super.breaksTies(index) && !SortsWithoutId(this, index);
+  }
+
+  protected override async stage_slice(stage: QueryStage<"slice">) {
+    await super.stage_slice(stage);
+    this.pipeline.push(...FetchFarPage(this));
   }
 
   protected override stage_orderBy(stage: QueryStage<"orderBy">) {

@@ -1,7 +1,10 @@
 import { expect } from "chai";
 import { createHash } from "node:crypto";
-import type { Stream } from "@antelopejs/interface-database";
+import type { Query, Stream } from "@antelopejs/interface-database";
 import { CROSS_INSTANCE, Schema } from "@antelopejs/interface-database/schema";
+
+import { GetCollection } from "../connection";
+import { SelectionQuery } from "../implementations/database/selection";
 
 interface Ticket {
   _id: string;
@@ -27,7 +30,6 @@ type Direction = "asc" | "desc";
 type Row = Tables[keyof Tables];
 
 const SCHEMA_ID = "sort-ties";
-const DESK = "desk";
 const TICKETS = 500;
 const BADGE_INSTANCES = 50;
 const BADGES_PER_INSTANCE = 10;
@@ -81,7 +83,7 @@ const badgeInstances = Array.from({ length: BADGE_INSTANCES }, (_, instance) =>
 );
 
 function Tickets() {
-  return schema.instance(DESK).table("tickets");
+  return schema.instance().table("tickets");
 }
 
 function Badges() {
@@ -105,6 +107,19 @@ function ranked<Ranked extends Row>(
   );
   return (direction === "asc" ? sorted : sorted.reverse()).map(
     (row) => row._id,
+  );
+}
+
+/** How many rows the server fetches before the page is cut out of the sorted table. */
+async function examinedToSort(query: Query<unknown>): Promise<number> {
+  const { collection, pipeline } = await SelectionQuery.decode(query.build());
+  const explain = await (
+    await GetCollection(collection)
+  )
+    .aggregate(pipeline)
+    .explain("executionStats");
+  return Number(
+    (explain.stages?.[0].$cursor ?? explain).executionStats.totalDocsExamined,
   );
 }
 
@@ -167,13 +182,24 @@ const TICKET_SORTS: TicketSort[] = [
 
 describe("pages of rows that share the sorted value", () => {
   before(async () => {
-    await schema.createInstance(DESK).run();
+    await schema.createInstance().run();
     await Tickets().insert(tickets).run();
     for (const [instance, rows] of badgeInstances.entries()) {
       const instanceId = `badges-${instance}`;
       await schema.createInstance(instanceId).run();
       await schema.instance(instanceId).table("badges").insert(rows).run();
     }
+  });
+
+  it("fetch only their own rows, far into a sort on an index", async () => {
+    const page = () => Tickets().orderBy("status").slice(400, 5);
+    const rows = await page().run();
+
+    expect(rows).to.have.length(5);
+    expect(rows).to.deep.equal(
+      await Promise.all(rows.map((row) => Tickets().get(row._id).run())),
+    );
+    expect(await examinedToSort(page())).to.equal(0);
   });
 
   after(async () => {
