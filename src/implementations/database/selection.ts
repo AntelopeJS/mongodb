@@ -38,7 +38,7 @@ import {
   TypedWriteError,
 } from "./indexes";
 import { FetchFarPage, SortsWithoutId } from "./table-sort";
-import { WriteFilters } from "./table-writes";
+import { UpdateWithLookups, WriteFilters } from "./table-writes";
 import {
   collectionName,
   type DecodedOperand,
@@ -78,6 +78,7 @@ function identityFilter(doc: Document): Document {
 export class SelectionQuery extends AggregationPipeline {
   private _newValue!: Document | Document[];
   private _updateValue: unknown;
+  private updateLookupFields: string[] = [];
   private _conflictMode?: "update" | "replace";
   private readonly instance: InstanceContext;
   public readonly instanceId: string | typeof CROSS_INSTANCE | undefined;
@@ -218,6 +219,14 @@ export class SelectionQuery extends AggregationPipeline {
         ],
       },
     };
+    if (this.updateLookupFields.length > 0) {
+      return UpdateWithLookups(
+        collection,
+        this.pipeline,
+        change,
+        this.updateLookupFields,
+      );
+    }
     let updated = 0;
     for (const filter of await WriteFilters(collection, this.pipeline)) {
       updated += (await collection.updateMany(filter, [change])).modifiedCount;
@@ -490,12 +499,14 @@ export class SelectionQuery extends AggregationPipeline {
       return;
     }
     if (UpdatesByFunction(stage)) {
+      const queryLookups = this.pendingUnset.length;
       this._updateValue = await DecodeFunction(
         stage.args[0],
         this.context,
         ["$$ROOT"],
         DecodeLiteralValue,
       );
+      this.updateLookupFields = this.pendingUnset.slice(queryLookups);
     } else {
       this._updateValue = { $literal: stage.args[0] };
     }
