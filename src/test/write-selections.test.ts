@@ -1,6 +1,7 @@
 import { expect } from "chai";
 import type { Selection } from "@antelopejs/interface-database";
 import { CROSS_INSTANCE, Schema } from "@antelopejs/interface-database/schema";
+import { internal as mongoInternal } from "@antelopejs/interface-mongodb";
 
 interface Task {
   _id: string;
@@ -73,6 +74,15 @@ async function changedIds(): Promise<string[]> {
   return tasks.map((task) => task._id).filter((id) => !untouched.has(id));
 }
 
+async function dropConnectionOfNextWrite(): Promise<void> {
+  const client = await mongoInternal.client;
+  await client.db("admin").command({
+    configureFailPoint: "failCommand",
+    mode: { times: 1 },
+    data: { failCommands: ["update", "findAndModify"], closeConnection: true },
+  });
+}
+
 interface SelectedTasks {
   of: string;
   select: () => Selection<Task>;
@@ -81,6 +91,11 @@ interface SelectedTasks {
 }
 
 const SELECTIONS: SelectedTasks[] = [
+  {
+    of: "the rows of an index key",
+    select: () => Tasks().getAll("low", "kind"),
+    expected: ids(1, 2, 3, 4, 5, 6),
+  },
   {
     of: "the first row of a sort",
     select: () => Tasks().orderBy("rank").slice(0, 1),
@@ -160,7 +175,7 @@ const SELECTIONS: SelectedTasks[] = [
   },
 ];
 
-describe("a write on the rows a query selects", () => {
+function storeTasksBeforeEachTest(): void {
   before(async () => {
     for (const instance of INSTANCES) {
       await schema.createInstance(instance).run();
@@ -177,6 +192,10 @@ describe("a write on the rows a query selects", () => {
       await schema.destroyInstance(instance).run();
     }
   });
+}
+
+describe("a write on the rows a query selects", () => {
+  storeTasksBeforeEachTest();
 
   for (const { of, select, expected, isCrossInstance } of SELECTIONS) {
     it(`deletes only ${of}`, async () => {
@@ -199,13 +218,24 @@ describe("a write on the rows a query selects", () => {
       expect(await changedIds()).to.have.members(expected);
     });
 
-    if (!isCrossInstance) {
-      it(`replaces no row outside ${of}`, async () => {
-        const replaced = await select().replace({ rank: 0 }).run();
-        const changed = await changedIds();
-        expect(changed).to.have.length(replaced);
-        expect(replaced > 0).to.equal(expected.length > 0);
-        expect(expected).to.include.members(changed);
+    if (isCrossInstance) {
+      it(`refuses to replace ${of}`, async () => {
+        const refusal = await select()
+          .replace({ rank: 0 })
+          .run()
+          .catch((error: unknown) => error);
+        expect(refusal)
+          .to.be.instanceOf(Error)
+          .with.property("message")
+          .that.includes("requires a specific instance id");
+        expect(await changedIds()).to.deep.equal([]);
+      });
+    } else {
+      it(`replaces only ${of}`, async () => {
+        expect(await select().replace({ rank: 0 }).run()).to.equal(
+          expected.length,
+        );
+        expect(await changedIds()).to.have.members(expected);
       });
     }
   }
@@ -250,5 +280,54 @@ describe("a write on the rows a query selects", () => {
         copied: null,
       },
     ]);
+  });
+});
+
+describe("a replacement of the rows a query selects", () => {
+  storeTasksBeforeEachTest();
+
+  it("replaces each row whole, under its own _id and instance", async () => {
+    await Tasks().getAll("low", "kind").replace({ rank: 0 }).run();
+
+    const replaced = await Tasks(CROSS_INSTANCE)
+      .filter((task) => task.key("rank").eq(0))
+      .run();
+    expect(replaced).to.have.deep.members(
+      ids(1, 2, 3, 4, 5, 6).map((_id) => ({
+        _id,
+        _instance: INSTANCES[0],
+        rank: 0,
+      })),
+    );
+  });
+
+  it("counts no row that already holds the replacement", async () => {
+    const [first, second] = ids(1, 2);
+    const replacement = { rank: 1, kind: "low" };
+
+    expect(await Tasks().get(first).replace(replacement).run()).to.equal(0);
+    expect(
+      await Tasks().getAll([first, second]).replace(replacement).run(),
+    ).to.equal(1);
+  });
+
+  it("replaces only the selected row whose _id the replacement names", async () => {
+    const [first, second] = ids(1, 2);
+    const replacement = { _id: second, rank: 0 };
+
+    expect(await Tasks().get(first).replace(replacement).run()).to.equal(0);
+    expect(await changedIds()).to.deep.equal([]);
+    expect(
+      await Tasks().getAll("low", "kind").replace(replacement).run(),
+    ).to.equal(1);
+    expect(await changedIds()).to.deep.equal([second]);
+  });
+
+  it("replaces one row when the connection drops under the write", async () => {
+    await dropConnectionOfNextWrite();
+
+    const [first] = ids(1);
+    expect(await Tasks().get(first).replace({ rank: 0 }).run()).to.equal(1);
+    expect(await changedIds()).to.deep.equal([first]);
   });
 });
