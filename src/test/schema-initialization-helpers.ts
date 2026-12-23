@@ -49,7 +49,6 @@ export function getConnectionUrl(client: MongoClient): string {
   return `mongodb://${hosts}/${query}`;
 }
 
-/** Resolves once `client` sends its next `commandName` command. */
 export function waitForCommand(client: MongoClient, commandName: string) {
   return new Promise<void>((resolve) => {
     const onCommand = (event: CommandStartedEvent) => {

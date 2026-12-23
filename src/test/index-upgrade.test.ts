@@ -39,7 +39,6 @@ const PUBLISHED_INDEXES: [string, string[], boolean][] = [
   ["byOwner__i", ["_instance", "owner", "status"], false],
 ];
 
-/** The indexes this version leaves for `definition`. */
 const UPGRADED = new Map([
   ["_id_", ["_id"]],
   ["_instance", ["_instance"]],
@@ -168,11 +167,9 @@ async function abortIndexBuild() {
   await aborted;
 }
 
-/**
- * Starts this version, and starts it again once the server builds the indexes of the first start.
- * `endBuild` runs once the second start is over or waits for the server.
- */
-async function startTwice(endBuild: () => Promise<void>): Promise<void> {
+async function startAgainDuringBuild(
+  endBuild: () => Promise<void>,
+): Promise<void> {
   await holdIndexBuilds("alwaysOn");
   try {
     const first = startThisVersion();
@@ -231,7 +228,7 @@ describe("a start on the indexes of the published version", () => {
     ["fails", abortIndexBuild],
   ] as const) {
     it(`keeps the indexes it replaces until the build of another instance ${title}`, async () => {
-      const moments = await indexMoments(() => startTwice(endBuild));
+      const moments = await indexMoments(() => startAgainDuringBuild(endBuild));
 
       expect(moments.map(unserved)).to.deep.equal(moments.map(() => []));
       expect(await currentIndexes()).to.deep.equal(UPGRADED);
