@@ -122,7 +122,9 @@ async function indexChanges(since: Timestamp): Promise<OplogIndexChange[]> {
 }
 
 /** Runs `start`, and answers the indexes the collection had before it and after each change it made. */
-async function indexMoments(start: () => Promise<void>): Promise<Indexes[]> {
+async function indexMoments<Result>(
+  start: () => Promise<Result>,
+): Promise<Indexes[]> {
   const moments = [await currentIndexes()];
   const since = await lastWrite();
   await start();
@@ -167,9 +169,13 @@ async function abortIndexBuild() {
   await aborted;
 }
 
+/**
+ * Starts this version twice, the second time during the build of the first, and answers the indexes
+ * still being built when the second start ends.
+ */
 async function startAgainDuringBuild(
   endBuild: () => Promise<void>,
-): Promise<void> {
+): Promise<string[]> {
   await holdIndexBuilds("alwaysOn");
   try {
     const first = startThisVersion();
@@ -178,10 +184,11 @@ async function startAgainDuringBuild(
     }
     const { client } = await connection.GetDatabase();
     const waiting = waitForCommand(client, "createIndexes");
-    const second = startThisVersion();
+    const second = startThisVersion().then(buildingIndexes);
     await Promise.race([second, waiting]);
     await endBuild();
-    await Promise.all([first, second]);
+    const [, building] = await Promise.all([first, second]);
+    return building;
   } finally {
     await holdIndexBuilds("off");
   }
@@ -196,18 +203,27 @@ function unserved(indexes: Indexes): string[][] {
   );
 }
 
+async function writeRows() {
+  const collection = await tickets();
+  await collection.drop().catch(() => undefined);
+  await collection.insertMany(
+    Array.from({ length: ROWS }, (_, position) => ({
+      _instance: null,
+      status: `status-${position % 3}`,
+      owner: `owner-${position % 7}`,
+      code: `code-${position}`,
+    })),
+  );
+}
+
+const BUILD_ENDS = [
+  ["ends", () => holdIndexBuilds("off")],
+  ["fails", abortIndexBuild],
+] as const;
+
 describe("a start on the indexes of the published version", () => {
   beforeEach(async () => {
-    const collection = await tickets();
-    await collection.drop().catch(() => undefined);
-    await collection.insertMany(
-      Array.from({ length: ROWS }, (_, position) => ({
-        _instance: null,
-        status: `status-${position % 3}`,
-        owner: `owner-${position % 7}`,
-        code: `code-${position}`,
-      })),
-    );
+    await writeRows();
     await startPublishedVersion();
   });
 
@@ -223,10 +239,7 @@ describe("a start on the indexes of the published version", () => {
     expect(await currentIndexes()).to.deep.equal(UPGRADED);
   });
 
-  for (const [title, endBuild] of [
-    ["ends", () => holdIndexBuilds("off")],
-    ["fails", abortIndexBuild],
-  ] as const) {
+  for (const [title, endBuild] of BUILD_ENDS) {
     it(`keeps the indexes it replaces until the build of another instance ${title}`, async () => {
       const moments = await indexMoments(() => startAgainDuringBuild(endBuild));
 
@@ -256,4 +269,26 @@ describe("a start on the indexes of the published version", () => {
       ),
     ).to.deep.equal(upgrade.map(() => true));
   });
+});
+
+describe("a start while another instance builds a new unique index", () => {
+  beforeEach(async () => {
+    await writeRows();
+    const { [TABLE]: table } = definition;
+    const { code: _code, ...indexes } = table.indexes;
+    await connection.InitializeSchema(SCHEMA_ID, {
+      [TABLE]: { ...table, indexes },
+    });
+  });
+
+  after(async () => {
+    await (await tickets()).drop();
+  });
+
+  for (const [title, endBuild] of BUILD_ENDS) {
+    it(`waits for a finished index when that build ${title}`, async () => {
+      expect(await startAgainDuringBuild(endBuild)).to.deep.equal([]);
+      expect(await currentIndexes()).to.deep.equal(UPGRADED);
+    });
+  }
 });

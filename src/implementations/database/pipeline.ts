@@ -28,7 +28,7 @@ export type TableReader = (
 ) => Promise<AggregationPipeline | undefined>;
 
 /** The stages after which the keys of an earlier `orderBy` still break the ties of the next one. */
-const KEEPS_SORT = new Set(["orderBy", "filter"]);
+const KEEPS_SORT = new Set(["orderBy", "filter", "group"]);
 
 function buildRightStages(
   stage: QueryStage<"union" | "join" | "lookup">,
@@ -348,6 +348,9 @@ export class AggregationPipeline extends PipelineCore {
 
   protected async stage_group(stage: QueryStage<"group">) {
     const root = this.getRoot();
+    const sorted = Object.entries(this.currentSort?.$sort ?? {});
+    this.currentSort = undefined;
+    const order = Temporary("grouporder");
     const group = Temporary("group");
     const indexId = stage.options.index;
     const index = GetIndex(this.schemaId, this.tableName, indexId);
@@ -394,9 +397,21 @@ export class AggregationPipeline extends PipelineCore {
       pipelineInserter,
       `$${group}`,
     ]);
-    const split = SplitGroupFields(fields, root);
+    const split = SplitGroupFields(fields, root, {
+      partitionBy: { k: { $ifNull: [groupKey, null] } },
+      ...(sorted.length > 0 && {
+        sortBy: Object.fromEntries(
+          sorted.map(([, direction], at) => [`${order}.k${at}`, direction]),
+        ),
+      }),
+    });
     for (const field of split.inPlace) {
       delete setupStage[field];
+    }
+    if (split.windowed && sorted.length > 0) {
+      setupStage[order] = Object.fromEntries(
+        sorted.map(([path], at) => [`k${at}`, `$${path}`]),
+      );
     }
     const keepsRow = this.wrappedObject || split.inPlace.length > 0;
     this.pipeline.splice(setupAt, 0, {

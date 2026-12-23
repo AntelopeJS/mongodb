@@ -211,7 +211,9 @@ function SocketFailure(error: Error): ProbeAnswer {
 
 /**
  * Says goodbye with `client.close()`, then destroys each socket still open once the close has
- * ended or {@link CLOSE_GRACE_MS} has passed, whichever comes first. It never rejects.
+ * ended or {@link CLOSE_GRACE_MS} has passed, whichever comes first. It never rejects. The client
+ * must not retry writes, because the driver retries a failed goodbye as one, and that retry waits
+ * up to `timeoutMs` for a server.
  */
 async function Close(client: MongoClient, sockets: OwnedSockets) {
   const grace = setTimeout(() => sockets.shut(), CLOSE_GRACE_MS);
@@ -245,6 +247,7 @@ export const probe: Probe = async ({ url, timeoutMs, signal }) => {
       connectTimeoutMS: timeoutMs,
       socketTimeoutMS: timeoutMs,
       retryReads: false,
+      retryWrites: false,
     });
   } catch (error) {
     return Failure(error instanceof Error ? error : new Error(NOT_AN_ERROR));

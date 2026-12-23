@@ -15,6 +15,12 @@ export interface GroupMapperField {
   singleElement: boolean;
 }
 
+/** How the rows of a group are partitioned, and ordered, ahead of the `$group`. */
+export interface GroupWindow {
+  partitionBy: Document;
+  sortBy?: Document;
+}
+
 /**
  * A step that orders or slices the rows a field collected. `at` is the length of the field's
  * row-wise stages when the order came, so the order reads the field's value as it was then.
@@ -458,6 +464,32 @@ class GroupFieldSplit {
 }
 
 /**
+ * The fields whose value a filter or a map of another field reads, such as the average in
+ * `rows.filter((row) => row.key("total").gt(rows.avg("total")))`. A field is compiled after the
+ * ones it reads, so a read of a later field comes from inside that field's own filter or map.
+ */
+function FieldsReadByRows(splits: GroupFieldSplit[]): Set<GroupFieldSplit> {
+  const read = new Set<GroupFieldSplit>();
+  for (const [at, reader] of splits.entries()) {
+    for (const [index, split] of splits.entries()) {
+      if (split === reader || !reader.readsField(split.field)) {
+        continue;
+      }
+      if (index > at) {
+        Refuse("a reduction that reads the row of an enclosing filter or map");
+      }
+      if (split.readsOrder) {
+        Refuse(
+          "a filter or a map that reads other rows of its group, which only count, sum, avg, min, max and distinct can answer there",
+        );
+      }
+      read.add(split);
+    }
+  }
+  return read;
+}
+
+/**
  * Splits the compiled pipelines of a group mapper's fields around the `$group` they share, so each
  * field's filters, orders and slices apply to that field only. A filter marks the rows it keeps in a
  * temporary flag that gates the field's later row stages and accumulators. When one field alone
@@ -471,11 +503,16 @@ class GroupFieldSplit {
  * Unless a field reads another one, a field reads the rows themselves when it can (`ReadInPlace`),
  * a reduction's filters run inside its accumulator unless a later row stage needs them on the row,
  * and the fields' `$addFields` stages run together, so a field need not copy the row.
+ *
+ * A reduction that the filter or map of another field reads is not part of the `$group`: a
+ * `$setWindowFields` over the rows of each group writes it on every row first. That stage reorders
+ * the rows, so it sorts them on `window.sortBy` and no order runs as a `$sort` ahead of it.
  */
 export function SplitGroupFields(
   fields: GroupMapperField[],
   root: string,
-): GroupMapperStages & { inPlace: string[] } {
+  window: GroupWindow,
+): GroupMapperStages & { inPlace: string[]; windowed: boolean } {
   const splits = fields.map(({ field, pipeline, singleElement }) => {
     const split = new GroupFieldSplit(field, singleElement);
     for (const stage of pipeline) {
@@ -483,18 +520,27 @@ export function SplitGroupFields(
     }
     return split;
   });
+  const windowed = FieldsReadByRows(splits);
   const ordered = splits.filter((split) => split.readsOrder);
   const rankFirst =
-    ordered.length === 1 && ordered[0]?.leadingOrder ? ordered[0] : undefined;
-  const independent = !splits.some((reader) =>
-    splits.some((other) => other !== reader && reader.readsField(other.field)),
-  );
+    windowed.size === 0 && ordered.length === 1 && ordered[0]?.leadingOrder
+      ? ordered[0]
+      : undefined;
+  const independent = windowed.size === 0;
   const inPlace: string[] = [];
   const rowStages: Document[][] = [];
   const accumulators: Document = {};
   const afterGroup: Document[] = [];
   for (const split of splits) {
     let stages = split.finish(split === rankFirst, independent);
+    if (windowed.has(split)) {
+      rowStages.push([
+        ...stages.beforeGroup,
+        { $setWindowFields: { ...window, output: stages.accumulators } },
+        ...stages.afterGroup,
+      ]);
+      continue;
+    }
     const direct = independent && ReadInPlace(split.field, stages, root);
     if (direct) {
       stages = direct;
@@ -509,5 +555,6 @@ export function SplitGroupFields(
     accumulators,
     afterGroup,
     inPlace,
+    windowed: !independent,
   };
 }

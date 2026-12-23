@@ -13,17 +13,17 @@ import {
 const SCHEMA_ID = "initialize-settle";
 const FAILING_TABLE = "failing";
 const SLOW_TABLE = "slow";
-const SLOW_LISTING_MS = 150;
+const SLOW_BUILD_MS = 150;
 const INSTANCE_INDEX = "_instance";
 const DUPLICATE_SCHEMA_ID = "initialize-duplicates";
 const DUPLICATE_TABLE = "accounts";
 const DUPLICATE_KEY_CODE = 11000;
 const MANY_SCHEMA_ID = "initialize-many";
 const MANY_TABLES = 20;
-const failure = new Error("listing failed");
+const failure = new Error("build failed");
 const ORDER_SCHEMA_ID = "initialize-order";
-const lateFailure = new Error("late listing failure");
-const earlyFailure = new Error("early listing failure");
+const lateFailure = new Error("late build failure");
+const earlyFailure = new Error("early build failure");
 const tables: connection.SchemaDefinition = {
   [FAILING_TABLE]: { indexes: {} },
   [SLOW_TABLE]: { indexes: {} },
@@ -47,13 +47,13 @@ describe("InitializeSchema failure", () => {
   });
 
   it("finishes the other tables before it rejects with the first failure", async () => {
-    const listIndexes = sinon.stub(Collection.prototype, "indexes");
-    listIndexes.callsFake(async function (this: Collection) {
+    const createIndexes = sinon.stub(Collection.prototype, "createIndexes");
+    createIndexes.callsFake(async function (this: Collection, ...args) {
       if (this.collectionName === collectionName(SCHEMA_ID, FAILING_TABLE)) {
         throw failure;
       }
-      await delay(SLOW_LISTING_MS);
-      return listIndexes.wrappedMethod.call(this);
+      await delay(SLOW_BUILD_MS);
+      return createIndexes.wrappedMethod.call(this, ...args);
     });
 
     const error = await connection.InitializeSchema(SCHEMA_ID, tables).then(
@@ -102,12 +102,12 @@ describe("InitializeSchema failure", () => {
 
   it("starts no further table once one has failed", async () => {
     const first = collectionName(MANY_SCHEMA_ID, "t0");
-    const listIndexes = sinon.stub(Collection.prototype, "indexes");
-    listIndexes.callsFake(async function (this: Collection) {
+    const createIndexes = sinon.stub(Collection.prototype, "createIndexes");
+    createIndexes.callsFake(async function (this: Collection, ...args) {
       if (this.collectionName === first) {
         throw failure;
       }
-      return listIndexes.wrappedMethod.call(this);
+      return createIndexes.wrappedMethod.call(this, ...args);
     });
     const many: connection.SchemaDefinition = Object.fromEntries(
       Array.from({ length: MANY_TABLES }, (_, index) => [
@@ -141,10 +141,10 @@ describe("InitializeSchema failure order", () => {
 
   it("rejects with the failure that happened first", async () => {
     const late = collectionName(ORDER_SCHEMA_ID, "late");
-    const listIndexes = sinon.stub(Collection.prototype, "indexes");
-    listIndexes.callsFake(async function (this: Collection) {
+    const createIndexes = sinon.stub(Collection.prototype, "createIndexes");
+    createIndexes.callsFake(async function (this: Collection) {
       if (this.collectionName === late) {
-        await delay(SLOW_LISTING_MS);
+        await delay(SLOW_BUILD_MS);
         throw lateFailure;
       }
       throw earlyFailure;
