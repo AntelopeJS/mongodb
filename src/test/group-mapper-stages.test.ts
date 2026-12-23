@@ -176,6 +176,20 @@ function filterCases() {
       { currency: "USD", kept: [] },
     ]);
   });
+
+  it("a slice of zero rows in one field answers none, and leaves its siblings their rows", async () => {
+    const result = await Invoices(FIRST)
+      .group("currency", (rows, currency) => ({
+        currency,
+        none: rows.slice(0, 0).map((row) => row.key("_id")),
+        all: rows.count(),
+      }))
+      .run();
+    assert.deepEqual(ByKey(result, "currency"), [
+      { currency: "EUR", none: [], all: 3 },
+      { currency: "USD", none: [], all: 1 },
+    ]);
+  });
 }
 
 function refusalCases() {

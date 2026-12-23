@@ -19,6 +19,9 @@ import type { BsonDocument, BsonValue } from "./external-read";
 import { type DecodingContext, PRIMARY_KEY } from "./utils";
 import { DecodeFunction, DecodeValue } from "./expression";
 
+/** MongoDB reads no row for the empty `$in`, and every row for the false `$expr` alone. */
+const NO_ROWS_FILTER = { [PRIMARY_KEY]: { $in: [] }, $expr: false };
+
 /** What a pipeline reads: its table and collection, the stages it starts from, and the context it decodes in. */
 export interface PipelineSource {
   schemaId: string;
@@ -364,7 +367,9 @@ export class PipelineCore {
     }
 
     const count = await DecodeValue(stage.args[1], this.context);
-    if (count) {
+    if (count === 0) {
+      this.pipeline.push({ $match: NO_ROWS_FILTER });
+    } else if (count) {
       this.pipeline.push({ $limit: count });
     }
   }
