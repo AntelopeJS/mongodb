@@ -395,6 +395,30 @@ describe("collections whose documents answer no _id", () => {
   }
 });
 
+describe("pages of an external collection's rows that share the sorted value", () => {
+  const PAGE = 20;
+
+  before(async () => {
+    erp = await RegisterErp();
+  });
+
+  for (const direction of ["asc", "desc"] as const) {
+    it(`list each row once, sorted on a field no index serves ${direction}`, async () => {
+      const total = await NativeCount("products");
+      const ids: unknown[] = [];
+      for (let offset = 0; offset < total; offset += PAGE) {
+        const page = await Table("products")
+          .orderBy("active", direction)
+          .slice(offset, PAGE)
+          .run();
+        ids.push(...page.map((row) => row._id));
+      }
+
+      expect(new Set(ids).size).to.equal(total);
+    });
+  }
+});
+
 describe("instances over an external collection", () => {
   before(async () => {
     erp = await RegisterErp();

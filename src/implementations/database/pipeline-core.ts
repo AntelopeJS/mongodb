@@ -8,6 +8,7 @@ import type {
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import {
+  PRIMARY_KEY,
   type ResolvedIndex,
   ResolveIndex,
   WarnIfNotCrossInstance,
@@ -337,16 +338,23 @@ export class PipelineCore {
     return this;
   }
 
+  /** Whether a sort on `index` ends with `_id`, which orders the rows that share a sorted value. */
+  protected breaksTies(index: ResolvedIndex): boolean {
+    return !index.fields.includes(PRIMARY_KEY);
+  }
+
+  /** Orders the rows on the index, then on `_id`, so every page of one sort reads the same order. */
   protected stage_orderBy(stage: QueryStage<"orderBy">) {
     assert(!this.isChangeStream, "OrderBy not supported in change streams");
     const index = this.resolveQueriedIndex(stage.options.index);
     const direction = stage.options.direction === "desc" ? -1 : 1;
-    const fields = index.fields.map((field): [string, number] => [
-      this.getField(field),
-      direction,
-    ]);
+    const fields = this.breaksTies(index)
+      ? [...index.fields, PRIMARY_KEY]
+      : index.fields;
     this.pipeline.push({
-      $sort: Object.fromEntries(fields),
+      $sort: Object.fromEntries(
+        fields.map((field) => [this.getField(field), direction]),
+      ),
     });
     return this;
   }

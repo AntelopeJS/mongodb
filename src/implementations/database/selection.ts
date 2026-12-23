@@ -36,6 +36,7 @@ import {
   SingleIndexField,
   TypedWriteError,
 } from "./indexes";
+import { SortsWithoutId } from "./table-sort";
 import {
   collectionName,
   type DecodedOperand,
@@ -411,6 +412,10 @@ export class SelectionQuery extends AggregationPipeline {
       return this;
     }
     return super.stage_filter(stage);
+  }
+
+  protected override breaksTies(index: ResolvedIndex): boolean {
+    return super.breaksTies(index) && !SortsWithoutId(this, index);
   }
 
   protected override stage_orderBy(stage: QueryStage<"orderBy">) {

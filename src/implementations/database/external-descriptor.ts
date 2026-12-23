@@ -65,6 +65,8 @@ export interface ExternalCollection {
   kind: CollectionKind;
   key?: KeyClass;
   fields: Record<string, FieldDescriptor>;
+  /** The key patterns of the collection's indexes, as field lists. */
+  indexes: string[][];
 }
 
 export interface DescribedCollection {
@@ -435,14 +437,21 @@ export function DescribeCollection(
       kind: facts.kind,
       key: keyFinding.key,
       fields,
+      indexes: facts.indexes,
     },
     warnings,
     notices,
   };
 }
 
-function Leads(served: string[], wanted: string[]): boolean {
-  return wanted.every((field, position) => served[position] === field);
+/** Whether an index of the collection leads with the wanted fields. */
+export function LeadsAnIndex(
+  { indexes }: Pick<ExternalCollection, "indexes">,
+  wanted: string[],
+): boolean {
+  return indexes.some((served) =>
+    wanted.every((field, position) => served[position] === field),
+  );
 }
 
 function UnservedIndexWarnings(
@@ -451,9 +460,7 @@ function UnservedIndexWarnings(
 ): string[] {
   return Object.entries(declared.table.indexes ?? {})
     .map(([indexId, index]) => ({ indexId, wanted: index.fields ?? [indexId] }))
-    .filter(
-      ({ wanted }) => !facts.indexes.some((served) => Leads(served, wanted)),
-    )
+    .filter(({ wanted }) => !LeadsAnIndex(facts, wanted))
     .map(
       ({ indexId, wanted }) =>
         `Index '${indexId}' on '${PathOf(declared)}' is declared, but no index of collection ${facts.name} leads with (${wanted.join(", ")}): queries by it stay correct, and may be slow`,
