@@ -359,7 +359,7 @@ export class SelectionQuery extends AggregationPipeline {
 
   private async singleFieldKeysFilter(field: string, rawValue: IndexKeys) {
     const isList = Array.isArray(rawValue);
-    if (IsConstantValue(rawValue)) {
+    if (IsConstantValue(rawValue) && !field.startsWith("$")) {
       return isList
         ? MatchKeys(field, rawValue)
         : { [field]: { $eq: rawValue } };
