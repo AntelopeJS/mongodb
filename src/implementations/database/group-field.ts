@@ -1,12 +1,6 @@
 import type { Document } from "mongodb";
 
-import {
-  type DecodedOperand,
-  isDocument,
-  isString,
-  ownEntry,
-  Temporary,
-} from "./utils";
+import { isDocument, ownEntry, Reads, Temporary } from "./utils";
 
 /** One field of a group mapper: the pipeline its stream compiled to, over the temporary `field`. */
 export interface GroupMapperField {
@@ -128,17 +122,6 @@ function SortCopy(
       },
     },
   };
-}
-
-/** Whether `value` holds an expression that reads the field path `path` or a path below it. */
-function Reads(value: DecodedOperand, path: string): boolean {
-  if (isString(value)) {
-    return value === path || value.startsWith(`${path}.`);
-  }
-  return (
-    isDocument(value) &&
-    Object.values(value).some((part: DecodedOperand) => Reads(part, path))
-  );
 }
 
 /** Walks the compiled stages of one mapper field and sorts each to its place around the `$group`. */
