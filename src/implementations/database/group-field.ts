@@ -1,5 +1,11 @@
 import type { Document } from "mongodb";
 
+import {
+  type GroupMapperStages,
+  Holds,
+  JoinRowStages,
+  ReadInPlace,
+} from "./group-rows";
 import { isDocument, ownEntry, Temporary } from "./utils";
 
 /** One field of a group mapper: the pipeline its stream compiled to, over the temporary `field`. */
@@ -7,16 +13,6 @@ export interface GroupMapperField {
   field: string;
   pipeline: Document[];
   singleElement: boolean;
-}
-
-/** The stages of a group mapper around the `$group` its fields share. */
-export interface GroupMapperStages {
-  /** Row-wise stages that only write their field's temporaries, so every row reaches the `$group`. */
-  beforeGroup: Document[];
-  /** The fields' accumulators, merged into the shared `$group`. */
-  accumulators: Document;
-  /** Stages that rewrite each field's value once the `$group` has reduced it. */
-  afterGroup: Document[];
 }
 
 /**
@@ -123,7 +119,8 @@ class GroupFieldSplit {
   private readonly keepName = Temporary("groupkeep");
   private readonly keep = `$${this.keepName}`;
   private readonly fieldRef: string;
-  private filtered = false;
+  /** The filters of the field so far: an expression, or `keep` once a stage wrote it on the row. */
+  private gate?: unknown;
   private sliced = false;
   private readonly steps: ArrayStep[] = [];
   private readonly beforeGroup: Document[] = [];
@@ -131,7 +128,7 @@ class GroupFieldSplit {
   private accumulators?: Document;
 
   public constructor(
-    private readonly field: string,
+    public readonly field: string,
     private readonly singleElement: boolean,
   ) {
     this.fieldRef = `$${field}`;
@@ -140,6 +137,15 @@ class GroupFieldSplit {
   /** Whether the field answers its rows in an order, rather than reducing them to one value. */
   public get readsOrder(): boolean {
     return this.accumulators === undefined;
+  }
+
+  /** Whether a filter or a map of this field reads the value of `field`. */
+  public readsField(field: string): boolean {
+    const path = `$${field}`;
+    return Holds(
+      [this.beforeGroup, this.gate, this.accumulators],
+      (text) => text === path || text.startsWith(`${path}.`),
+    );
   }
 
   /** Whether the only order of the field comes before its slices, so it can rank the rows before the `$group`. */
@@ -183,7 +189,12 @@ class GroupFieldSplit {
         if (!ROW_STAGES.has(operator)) {
           Refuse(`${Describe(operator)} in a mapper field`);
         }
-        this.beforeGroup.push(this.filtered ? this.gateRowStage(stage) : stage);
+        if (this.gate === undefined) {
+          this.beforeGroup.push(stage);
+          return;
+        }
+        this.writeGate();
+        this.beforeGroup.push(this.gateRowStage(stage));
     }
   }
 
@@ -194,14 +205,8 @@ class GroupFieldSplit {
     if (this.sliced) {
       Refuse("a reduction after slice or nth");
     }
-    const reductions = Entries(group).filter(([name]) => name !== "_id");
     this.accumulators = Object.fromEntries(
-      reductions.map(([name, accumulator]) => [
-        name,
-        this.filtered && isDocument(accumulator)
-          ? this.gateAccumulator(accumulator)
-          : accumulator,
-      ]),
+      Entries(group).filter(([name]) => name !== "_id"),
     );
   }
 
@@ -213,14 +218,16 @@ class GroupFieldSplit {
     if (condition === undefined) {
       Refuse("a filter that is not an expression");
     }
-    this.beforeGroup.push({
-      $addFields: {
-        [this.keepName]: this.filtered
-          ? { $and: [this.keep, condition] }
-          : condition,
-      },
-    });
-    this.filtered = true;
+    this.gate =
+      this.gate === undefined ? condition : { $and: [this.gate, condition] };
+  }
+
+  /** Writes the filters on the row, ahead of a stage that may change what they read. */
+  private writeGate() {
+    if (this.gate !== undefined && this.gate !== this.keep) {
+      this.beforeGroup.push({ $addFields: { [this.keepName]: this.gate } });
+      this.gate = this.keep;
+    }
   }
 
   private gateRowStage(stage: Document): Document {
@@ -243,12 +250,26 @@ class GroupFieldSplit {
     return stage;
   }
 
+  private gated(accumulators: Document): Document {
+    if (this.gate === undefined) {
+      return accumulators;
+    }
+    return Object.fromEntries(
+      Entries(accumulators).map(([name, accumulator]) => [
+        name,
+        isDocument(accumulator)
+          ? this.gateAccumulator(accumulator)
+          : accumulator,
+      ]),
+    );
+  }
+
   private gateAccumulator(accumulator: Document): Document {
     const [operator, argument] = Single(accumulator);
     if (operator === "$count") {
-      return { $sum: { $cond: [this.keep, 1, 0] } };
+      return { $sum: { $cond: [this.gate, 1, 0] } };
     }
-    return { [operator]: { $cond: [this.keep, argument, "$$REMOVE"] } };
+    return { [operator]: { $cond: [this.gate, argument, "$$REMOVE"] } };
   }
 
   /** The path of an order key below the field's value, which `getField` prefixes with the field. */
@@ -265,12 +286,19 @@ class GroupFieldSplit {
    * The field's stages once the mapper is known. With `rankFirst`, the field's one order runs as a
    * `$sort` among its row-wise stages, so the rows reach the `$group` in that order. Otherwise each
    * order copies the values its keys read into the row the field collects, and runs on those copies
-   * after the `$group`.
+   * after the `$group`. With `inlineGate`, the filters of a reduction run inside its accumulator.
    */
-  public finish(rankFirst: boolean): GroupMapperStages {
+  public finish(rankFirst: boolean, inlineGate: boolean): GroupMapperStages {
     const { beforeGroup, afterGroup, accumulators } = this;
+    if (!inlineGate || !accumulators) {
+      this.writeGate();
+    }
     if (accumulators) {
-      return { beforeGroup, accumulators, afterGroup };
+      return {
+        beforeGroup,
+        accumulators: this.gated(accumulators),
+        afterGroup,
+      };
     }
     const element: Document = { [VALUE]: this.fieldRef };
     const operations: ArrayOperation[] = [];
@@ -292,7 +320,7 @@ class GroupFieldSplit {
     }
     const copies = Object.keys(element).length > 1;
     const conditions: unknown[] = [];
-    if (this.filtered) {
+    if (this.gate !== undefined) {
       conditions.push(this.keep);
     }
     if (copies) {
@@ -439,10 +467,15 @@ class GroupFieldSplit {
  * so the rows its sibling fields read keep their order. After the `$group`, a field's remaining
  * orders and its slices run in a `$lookup` over `$documents` of its rows. A filter or a reduction
  * after a slice, anything but a row stage after a reduction, and a join or a union are refused.
+ *
+ * Unless a field reads another one, a field reads the rows themselves when it can (`ReadInPlace`),
+ * a reduction's filters run inside its accumulator unless a later row stage needs them on the row,
+ * and the fields' `$addFields` stages run together, so a field need not copy the row.
  */
 export function SplitGroupFields(
   fields: GroupMapperField[],
-): GroupMapperStages {
+  root: string,
+): GroupMapperStages & { inPlace: string[] } {
   const splits = fields.map(({ field, pipeline, singleElement }) => {
     const split = new GroupFieldSplit(field, singleElement);
     for (const stage of pipeline) {
@@ -453,16 +486,28 @@ export function SplitGroupFields(
   const ordered = splits.filter((split) => split.readsOrder);
   const rankFirst =
     ordered.length === 1 && ordered[0]?.leadingOrder ? ordered[0] : undefined;
-  const merged: GroupMapperStages = {
-    beforeGroup: [],
-    accumulators: {},
-    afterGroup: [],
-  };
+  const independent = !splits.some((reader) =>
+    splits.some((other) => other !== reader && reader.readsField(other.field)),
+  );
+  const inPlace: string[] = [];
+  const rowStages: Document[][] = [];
+  const accumulators: Document = {};
+  const afterGroup: Document[] = [];
   for (const split of splits) {
-    const stages = split.finish(split === rankFirst);
-    merged.beforeGroup.push(...stages.beforeGroup);
-    Object.assign(merged.accumulators, stages.accumulators);
-    merged.afterGroup.push(...stages.afterGroup);
+    let stages = split.finish(split === rankFirst, independent);
+    const direct = independent && ReadInPlace(split.field, stages, root);
+    if (direct) {
+      stages = direct;
+      inPlace.push(split.field);
+    }
+    rowStages.push(stages.beforeGroup);
+    Object.assign(accumulators, stages.accumulators);
+    afterGroup.push(...stages.afterGroup);
   }
-  return merged;
+  return {
+    beforeGroup: independent ? JoinRowStages(rowStages) : rowStages.flat(),
+    accumulators,
+    afterGroup,
+    inPlace,
+  };
 }

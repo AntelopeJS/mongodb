@@ -370,12 +370,10 @@ export class AggregationPipeline extends PipelineCore {
         : Object.fromEntries(
             indexFields.map((field) => [field, `$${this.getField(field)}`]),
           );
-    const setupStage = {
+    const setupStage: Document = {
       [group]: groupSetup,
     };
-    this.pipeline.push({
-      [this.wrappedObject ? "$addFields" : "$project"]: setupStage,
-    });
+    const setupAt = this.pipeline.length;
     const groupStage: Document = {
       _id: groupKey,
       [group]: { $first: `$${group}` },
@@ -396,7 +394,14 @@ export class AggregationPipeline extends PipelineCore {
       pipelineInserter,
       `$${group}`,
     ]);
-    const split = SplitGroupFields(fields);
+    const split = SplitGroupFields(fields, root);
+    for (const field of split.inPlace) {
+      delete setupStage[field];
+    }
+    const keepsRow = this.wrappedObject || split.inPlace.length > 0;
+    this.pipeline.splice(setupAt, 0, {
+      [keepsRow ? "$addFields" : "$project"]: setupStage,
+    });
     Object.assign(groupStage, split.accumulators);
     this.pipeline.push(
       ...split.beforeGroup,
