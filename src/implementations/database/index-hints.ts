@@ -1,8 +1,9 @@
 import type { Collection, Document } from "mongodb";
 
+import { Holds } from "./group-rows";
 import type { InstanceContext } from "./instance-scope";
 import { DeclaredIndexFields } from "./schema";
-import { INSTANCE_FIELD, isDocument, PRIMARY_KEY, Reads } from "./utils";
+import { INSTANCE_FIELD, isDocument, PRIMARY_KEY } from "./utils";
 
 /**
  * Reads the rows of a list of `_id`s through the index on `_id`. Without it, MongoDB also tries each index
@@ -81,13 +82,16 @@ function SearchesRows(stages: Document[]): boolean {
 /** Whether a filter or the sort of `stages` reads one of `fields`, so an index that holds it may serve them. */
 function MayUseIndexOn(fields: string[], stages: Document[]): boolean {
   const filters = stages.filter((stage) => "$match" in stage);
-  return fields.some(
-    (field) =>
+  return fields.some((field) => {
+    const paths = [`$${field}`, `$$ROOT.${field}`];
+    const readsField = (text: string) =>
+      paths.some((path) => text === path || text.startsWith(`${path}.`));
+    return (
       field.includes(WILDCARD) ||
-      Reads(filters, `$${field}`) ||
-      Reads(filters, `$$ROOT.${field}`) ||
-      stages.some((stage) => operandKeys(stage, "$sort")[0] === field),
-  );
+      Holds(filters, readsField) ||
+      stages.some((stage) => operandKeys(stage, "$sort")[0] === field)
+    );
+  });
 }
 
 /**

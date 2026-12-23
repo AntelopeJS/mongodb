@@ -182,17 +182,6 @@ export type DecodedOperand =
   | Document
   | DecodedOperand[];
 
-/** Whether `value` holds an expression that reads the field path `path` or a path below it. */
-export function Reads(value: DecodedOperand, path: string): boolean {
-  if (isString(value)) {
-    return value === path || value.startsWith(`${path}.`);
-  }
-  return (
-    isDocument(value) &&
-    Object.values(value).some((part: DecodedOperand) => Reads(part, path))
-  );
-}
-
 /** Decodes a subquery read in `scope`, the context that holds the arguments bound where it is read. */
 export type ArgumentProvider = (
   subQuery: QueryStage[],

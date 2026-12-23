@@ -67,6 +67,7 @@ describe("group mapper stages before a reduction", () => {
   });
 
   filterCases();
+  mappedRowCases();
   orderCases();
   refusalCases();
   sizeCases();
@@ -188,6 +189,26 @@ function filterCases() {
     assert.deepEqual(ByKey(result, "currency"), [
       { currency: "EUR", none: [], all: 3 },
       { currency: "USD", none: [], all: 1 },
+    ]);
+  });
+}
+
+function mappedRowCases() {
+  it("filtered figures of mapped rows read the mapped values", async () => {
+    const result = await Invoices(FIRST)
+      .map((invoice) => ({
+        currency: invoice.key("currency"),
+        total: invoice.key("updatedAt"),
+      }))
+      .group("currency", (rows, currency) => ({
+        currency,
+        late: rows.filter((row) => row.key("total").gt(1)).count(),
+        lateSum: rows.filter((row) => row.key("total").gt(1)).sum("total"),
+      }))
+      .run();
+    assert.deepEqual(ByKey(result, "currency"), [
+      { currency: "EUR", late: 2, lateSum: 5 },
+      { currency: "USD", late: 1, lateSum: 4 },
     ]);
   });
 }
