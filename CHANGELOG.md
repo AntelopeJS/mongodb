@@ -4,6 +4,17 @@
 
 [compare changes](https://github.com/AntelopeJS/mongodb/compare/v1.9.2...v1.9.3)
 
+### Upgrade notes
+
+- **The first start rebuilds indexes** ([#226](https://github.com/AntelopeJS/mongodb/pull/226)). It builds each declared index that is not unique again, with `_id` as its last key, then drops the old one. The index that `crossInstance: true` adds is never unique, so it is rebuilt too. Each table that has no index `_instance` also gets one. A start after that rebuilds nothing.
+- **Queries on a schema wait until its rebuild ends.** On a table of 1,000,000 rows (326 MB), with one unique index and three others, the rebuild took 7.7 s on MongoDB 8.0.8. The indexes grew from 169 MB to 267 MB. The old and the new indexes are both on disk until the module drops the old ones.
+- **Start one process of your application alone.** Let its first start finish, then start the others. A second process that starts during the rebuild drops the old indexes too early. Reads are then slow until the new indexes are built, but the early drop causes no error and loses no data.
+- When a process on 1.9.2 still runs during the first start, a cursor that it has open on a dropped index fails with the MongoDB error `QueryPlanKilled` (code 175). A new query works.
+- To go back to 1.9.2, start it on the same database. It builds its own indexes again at its first start, which took 4.4 s on the table above and brought the indexes to 286 MB. If you return to 1.9.3, its next start drops them. If you stay on 1.9.2, drop the indexes whose name ends with `__id` by hand.
+- **Behavior change:** a field name such as `$price` in a query is plain data, as `insert` and `update` already store it ([#227](https://github.com/AntelopeJS/mongodb/pull/227)). For example, `row.merge({ total: { $price: 2 } })` adds that record to the row.
+- **Behavior change:** a regular expression given as a key to `get` or `getAll` is compared as a value ([#227](https://github.com/AntelopeJS/mongodb/pull/227)). To find rows by a pattern, use `match()` in a `filter`.
+- **Behavior change:** a query on an index whose name starts with `$` fails ([#227](https://github.com/AntelopeJS/mongodb/pull/227)).
+
 ### 🩹 Fixes
 
 - **orderBy:** List rows that share the sorted value once across pages ([#226](https://github.com/AntelopeJS/mongodb/pull/226))
