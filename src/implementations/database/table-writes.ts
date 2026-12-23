@@ -60,6 +60,40 @@ export async function WriteFilters(
 }
 
 /**
+ * Replaces each row `pipeline` answers, which keeps its own `_id`. A `replacement` that has an `_id`
+ * replaces that row only, as one MongoDB replacement: the driver retries it, and a change feed reads the
+ * document it wrote. Answers how many rows it modified.
+ */
+export async function ReplaceRows(
+  collection: Collection,
+  pipeline: Document[],
+  replacement: Document,
+): Promise<number> {
+  const { _id: id, ...fields }: { _id?: unknown } = replacement;
+  if (id !== undefined) {
+    const [filter] = await WriteFilters(collection, [
+      ...pipeline,
+      { $match: { _id: { $eq: id } } },
+    ]);
+    if (!filter) {
+      return 0;
+    }
+    const document = { _id: id, ...fields };
+    return (await collection.replaceOne(filter, document)).modifiedCount;
+  }
+  const change = {
+    $replaceWith: {
+      $mergeObjects: [{ _id: "$_id" }, { $literal: fields }],
+    },
+  };
+  let replaced = 0;
+  for (const filter of await WriteFilters(collection, pipeline)) {
+    replaced += (await collection.updateMany(filter, [change])).modifiedCount;
+  }
+  return replaced;
+}
+
+/**
  * Applies `change` to each row `pipeline` answers, with the fields `lookups` its `$lookup`s added to that
  * row. An update cannot look them up, so they are read first and sent along. The update reads the other
  * fields itself. Answers how many rows it modified.

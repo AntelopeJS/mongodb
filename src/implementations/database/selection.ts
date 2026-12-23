@@ -38,7 +38,7 @@ import {
   TypedWriteError,
 } from "./indexes";
 import { FetchFarPage, SortsWithoutId } from "./table-sort";
-import { UpdateWithLookups, WriteFilters } from "./table-writes";
+import { ReplaceRows, UpdateWithLookups, WriteFilters } from "./table-writes";
 import {
   collectionName,
   type DecodedOperand,
@@ -80,6 +80,7 @@ export class SelectionQuery extends AggregationPipeline {
   private _updateValue: unknown;
   private updateLookupFields: string[] = [];
   private _conflictMode?: "update" | "replace";
+  private constantGetKey: unknown;
   private readonly instance: InstanceContext;
   public readonly instanceId: string | typeof CROSS_INSTANCE | undefined;
   /** The stages of a read on an external instance's collection; undefined on an owned instance. */
@@ -243,16 +244,12 @@ export class SelectionQuery extends AggregationPipeline {
     const collection = await GetCollection(this.collection);
     const value = this._newValue;
     assert(!Array.isArray(value), "Replace takes a single document");
-    const replacement = {
+    const id: unknown = value._id;
+    return ReplaceRows(collection, this.pipeline, {
       ...value,
+      _id: id ?? this.constantGetKey,
       [INSTANCE_FIELD]: this.instance.instanceId,
-    };
-    for (const filter of await WriteFilters(collection, this.pipeline)) {
-      if (await collection.findOneAndReplace(filter, replacement)) {
-        return 1;
-      }
-    }
-    return 0;
+    });
   }
 
   private async delete() {
@@ -315,6 +312,7 @@ export class SelectionQuery extends AggregationPipeline {
       return;
     }
     if (IsConstantValue(key)) {
+      this.constantGetKey = key;
       this.pipeline.push({ $match: { _id: { $eq: key } } });
       return;
     }
