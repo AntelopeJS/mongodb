@@ -31,6 +31,7 @@ import {
   IsConstantValue,
 } from "./expression";
 import {
+  MatchKeys,
   ResolveIndex,
   type ResolvedIndex,
   SingleIndexField,
@@ -144,26 +145,15 @@ export class SelectionQuery extends AggregationPipeline {
     return selection;
   }
 
-  private getFilter() {
+  /** The filter of a write: every `$match` of its query, or every row when there is none. */
+  private getFilter(): Document {
     const filters: unknown[] = [];
-    const filterDoc: Document = {};
-    for (let i = 0; i < this.pipeline.length; ++i) {
-      if ("$match" in this.pipeline[i]) {
-        if ("$expr" in this.pipeline[i].$match) {
-          filters.push(this.pipeline[i].$match.$expr);
-        } else {
-          Object.assign(filterDoc, this.pipeline[i].$match);
-        }
+    for (const stage of this.pipeline) {
+      if ("$match" in stage) {
+        filters.push(stage.$match);
       }
     }
-    if (filters.length === 0) {
-      return filterDoc;
-    } else {
-      return {
-        ...filterDoc,
-        $expr: filters.length === 1 ? filters[0] : { $and: filters },
-      };
-    }
+    return filters.length > 0 ? { $and: filters } : {};
   }
 
   private async insert() {
@@ -320,7 +310,7 @@ export class SelectionQuery extends AggregationPipeline {
       return;
     }
     if (IsConstantValue(key)) {
-      this.pipeline.push({ $match: { _id: key } });
+      this.pipeline.push({ $match: { _id: { $eq: key } } });
       return;
     }
     const value = await DecodeValue(key, this.context);
@@ -358,8 +348,10 @@ export class SelectionQuery extends AggregationPipeline {
 
   private async singleFieldKeysFilter(field: string, rawValue: IndexKeys) {
     const isList = Array.isArray(rawValue);
-    if (IsConstantValue(rawValue)) {
-      return { [field]: isList ? { $in: rawValue } : rawValue };
+    if (IsConstantValue(rawValue) && !field.startsWith("$")) {
+      return isList
+        ? MatchKeys(field, rawValue)
+        : { [field]: { $eq: rawValue } };
     }
     const value = await DecodeValue(rawValue, this.context);
     const operator = isList ? "$in" : "$eq";
@@ -381,7 +373,7 @@ export class SelectionQuery extends AggregationPipeline {
       return { $expr: { $or: conditions } };
     }
     const documents = tuples.map((tuple) =>
-      Object.fromEntries(fields.map((field, i) => [field, tuple[i]])),
+      Object.fromEntries(fields.map((field, i) => [field, { $eq: tuple[i] }])),
     );
     return documents.length === SINGLE_KEY ? documents[0] : { $or: documents };
   }

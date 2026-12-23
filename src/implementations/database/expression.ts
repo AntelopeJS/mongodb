@@ -28,6 +28,8 @@ import {
   isDocument,
   isObjectOrNull,
   isString,
+  NamesField,
+  RecordExpression,
   Temporary,
 } from "./utils";
 
@@ -360,7 +362,7 @@ class Expression {
     const separator = options?.separator ?? DEFAULT_SEPARATOR;
     const split = { $split: [this.value, { $literal: separator }] };
     if (options?.maxSplits) {
-      return { $slice: [split, options.maxSplits] };
+      return { $slice: [split, { $literal: options.maxSplits }] };
     }
     return split;
   }
@@ -486,16 +488,12 @@ export async function DecodeValue(
     if (Array.isArray(value)) {
       return Promise.all(value.map((val) => DecodeValue(val, context)));
     } else if (Object.getPrototypeOf(value) === Object.prototype) {
-      return Object.fromEntries(
-        await Promise.all(
-          Object.entries(value).map(
-            async ([key, val]): Promise<[string, DecodedOperand]> => [
-              key,
-              await DecodeValue(val, context),
-            ],
-          ),
-        ),
-      );
+      const names = Object.keys(value);
+      if (!names.every(NamesField) && IsConstantValue(value)) {
+        return { $literal: value };
+      }
+      const values = names.map((name) => DecodeValue(value[name], context));
+      return RecordExpression(names, await Promise.all(values));
     }
   }
 
