@@ -13,6 +13,7 @@ import { GetSchema, Schemas } from "../implementations/database/schema";
 import {
   collectionName,
   instanceIndexName,
+  tieBreakIndexName,
 } from "../implementations/database/utils";
 import {
   createDeferred,
@@ -258,7 +259,9 @@ function realInitializationCases() {
       const indexNames = (await lastCollection.indexes()).map(
         (index) => index.name,
       );
-      expect(indexNames).to.include(instanceIndexName("externalId"));
+      expect(indexNames).to.include(
+        tieBreakIndexName(instanceIndexName("externalId")),
+      );
     } finally {
       if (!mongoInternal.connected) {
         await reconnect(url, database);

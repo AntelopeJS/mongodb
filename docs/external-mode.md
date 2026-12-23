@@ -96,7 +96,7 @@ A document answers `_id` and its declared fields, nothing else. The module reads
 
 The module never parses a string, so `"12.50"` in a `number` field reads as null. To read a Long or a Decimal128 field exactly, declare it `string`.
 
-Comparisons use the stored value, so the indexes of the collection serve them. `get`, `getAll`, `between`, and `eq` or `ne` between a declared field and a constant compare natively. A string compared with a field that holds ObjectIds matches both forms, so a field that holds ids as ObjectIds and as strings answers both. A sort on a field whose values all read unchanged runs natively. `sum`, `avg`, `min`, and `max` over a `number` field reduce the stored values and round once, so a sum of Decimal128 values stays exact until that rounding.
+Comparisons use the stored value, so the indexes of the collection serve them. `get`, `getAll`, `between`, and `eq` or `ne` between a declared field and a constant compare natively. A string compared with a field that holds ObjectIds matches both forms, so a field that holds ids as ObjectIds and as strings answers both. A sort on a field whose values all read unchanged runs natively. A sort breaks its ties on `_id`, so the pages of one sort list each row once. It leaves `_id` out when an index of the collection serves the sort, because the added key would stop the index from serving it. Tied rows then follow the order of that index. `sum`, `avg`, `min`, and `max` over a `number` field reduce the stored values and round once, so a sum of Decimal128 values stays exact until that rounding.
 
 ## `_id`
 

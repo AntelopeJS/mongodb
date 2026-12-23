@@ -65,6 +65,8 @@ export interface ExternalCollection {
   kind: CollectionKind;
   key?: KeyClass;
   fields: Record<string, FieldDescriptor>;
+  /** The fields each index can sort the whole collection on, in one direction. */
+  sortKeys: string[][];
 }
 
 export interface DescribedCollection {
@@ -435,13 +437,14 @@ export function DescribeCollection(
       kind: facts.kind,
       key: keyFinding.key,
       fields,
+      sortKeys: facts.sortKeys,
     },
     warnings,
     notices,
   };
 }
 
-function Leads(served: string[], wanted: string[]): boolean {
+export function Leads(served: string[], wanted: string[]): boolean {
   return wanted.every((field, position) => served[position] === field);
 }
 

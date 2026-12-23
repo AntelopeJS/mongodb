@@ -16,7 +16,7 @@ import { GetCollection } from "../../connection";
 import { ToChangeEvent } from "./change-event";
 import { RequirePreImages } from "./instance-scope";
 import type { BsonDocument, BsonValue } from "./external-read";
-import type { DecodingContext } from "./utils";
+import { type DecodingContext, PRIMARY_KEY } from "./utils";
 import { DecodeFunction, DecodeValue } from "./expression";
 
 /** What a pipeline reads: its table and collection, the stages it starts from, and the context it decodes in. */
@@ -337,16 +337,22 @@ export class PipelineCore {
     return this;
   }
 
+  protected endsSortWithId(index: ResolvedIndex): boolean {
+    return !index.fields.includes(PRIMARY_KEY);
+  }
+
+  /** Orders the rows on the index, then on `_id`, so every page of one sort reads the same order. */
   protected stage_orderBy(stage: QueryStage<"orderBy">) {
     assert(!this.isChangeStream, "OrderBy not supported in change streams");
     const index = this.resolveQueriedIndex(stage.options.index);
     const direction = stage.options.direction === "desc" ? -1 : 1;
-    const fields = index.fields.map((field): [string, number] => [
-      this.getField(field),
-      direction,
-    ]);
+    const fields = this.endsSortWithId(index)
+      ? [...index.fields, PRIMARY_KEY]
+      : index.fields;
     this.pipeline.push({
-      $sort: Object.fromEntries(fields),
+      $sort: Object.fromEntries(
+        fields.map((field) => [this.getField(field), direction]),
+      ),
     });
     return this;
   }
