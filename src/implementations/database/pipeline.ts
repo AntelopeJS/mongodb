@@ -38,7 +38,7 @@ function buildRightStages(
 
 /** The stages that rewrite the root of a pipeline, including those that decode another stream into it. */
 export class AggregationPipeline extends PipelineCore {
-  private pendingUnset: string[] = [];
+  protected pendingUnset: string[] = [];
   private readonly readTable: TableReader;
 
   public constructor(source: PipelineSource, readTable: TableReader) {

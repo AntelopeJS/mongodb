@@ -157,6 +157,91 @@ describe("writing back what an external collection answered", () => {
   });
 });
 
+describe("writing a slice of an external collection", () => {
+  const PAGES = [
+    { offset: 1, count: 1, picked: [1] },
+    { offset: 0, count: 0, picked: [] },
+  ];
+  let ids: string[] = [];
+
+  function Page(offset: number, count: number) {
+    return Table("orders").getAll(ids).orderBy("status").slice(offset, count);
+  }
+
+  function StoredPaged() {
+    return admin
+      .db(CLIENT_DATABASE)
+      .collection("orders")
+      .find({ _id: { $in: ids.map((id) => new ObjectId(id)) } })
+      .toArray();
+  }
+
+  before(async () => {
+    erp = await RegisterErp();
+    admin = await AdminClient();
+  });
+
+  after(async () => {
+    await admin.close();
+  });
+
+  beforeEach(async () => {
+    ids = await Table("orders")
+      .insert(
+        Array.from({ length: 4 }, (_, day) => ({
+          status: "draft",
+          orderedAt: new Date(Date.UTC(2026, 0, 1 + day)),
+          note: `day ${day}`,
+        })),
+      )
+      .run();
+  });
+
+  afterEach(async () => {
+    await admin
+      .db(CLIENT_DATABASE)
+      .collection("orders")
+      .deleteMany({ _id: { $in: ids.map((id) => new ObjectId(id)) } });
+  });
+
+  for (const { offset, count, picked } of PAGES) {
+    const slice = `slice(${offset}, ${count})`;
+
+    it(`deletes only the rows of ${slice}`, async () => {
+      const deleted = await Page(offset, count).delete().run();
+      expect(deleted).to.equal(picked.length);
+      const left = (await StoredPaged()).map((row) => row._id.toHexString());
+      expect(left).to.have.members(
+        ids.filter((_, index) => !picked.includes(index)),
+      );
+    });
+
+    it(`updates only the rows of ${slice}`, async () => {
+      const updated = await Page(offset, count)
+        .update({ status: "cancelled" })
+        .run();
+      expect(updated).to.equal(picked.length);
+      const written = (await StoredPaged()).filter(
+        (row) => row.status === "cancelled",
+      );
+      expect(written.map((row) => row._id.toHexString())).to.have.members(
+        ids.filter((_, index) => picked.includes(index)),
+      );
+    });
+
+    it(`replaces only the rows of ${slice}`, async () => {
+      const replaced = await Page(offset, count)
+        .replace({ status: "cancelled" })
+        .run();
+      expect(replaced).to.equal(picked.length);
+      const kept = (await StoredPaged()).filter((row) => "note" in row);
+      expect(kept.map((row) => row._id.toHexString())).to.have.members(
+        ids.filter((_, index) => !picked.includes(index)),
+      );
+    });
+  }
+});
+
 describe("inserting into an external collection", () => {
   before(async () => {
     erp = await RegisterErp();
