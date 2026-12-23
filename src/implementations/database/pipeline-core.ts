@@ -154,11 +154,18 @@ export class PipelineCore {
       : null;
   }
 
+  /** The options of the `aggregate` that reads the pipeline's rows. */
+  protected async readOptions(
+    _collection: Collection,
+  ): Promise<AggregateOptions> {
+    return this.options;
+  }
+
   /** The values of the pipeline's rows, or its one element. */
   protected async readRows(): Promise<BsonValue> {
     const collection = await GetCollection(this.collection);
     const rows = await collection
-      .aggregate(this.pipeline, this.options)
+      .aggregate(this.pipeline, await this.readOptions(collection))
       .toArray();
     const result: BsonValue[] = [];
     for (const element of rows) {
@@ -219,10 +226,11 @@ export class PipelineCore {
     if (this.needsPreImages) {
       await RequirePreImages(collection);
     }
+    const options = await this.readOptions(collection);
     if (this.isClosed) {
       return null;
     }
-    this.cursor = collection.aggregate(this.pipeline, this.options);
+    this.cursor = collection.aggregate(this.pipeline, options);
     return this.firstRow(collection, this.cursor);
   }
 
