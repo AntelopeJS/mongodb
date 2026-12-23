@@ -21,7 +21,6 @@ const definition: SchemaDefinition = {
   },
 };
 
-/** The keys an index leads with to serve each declared index. */
 const DECLARED_KEYS = [
   ["_instance", "status"],
   ["status"],
@@ -37,7 +36,6 @@ const PUBLISHED_INDEXES: [string, string[], boolean][] = [
   ["byOwner__i", ["_instance", "owner", "status"], false],
 ];
 
-/** The keys of each index of the collection, by index name. */
 type Indexes = Map<string, string[]>;
 
 interface BuiltIndex {
@@ -45,15 +43,14 @@ interface BuiltIndex {
   key: Document;
 }
 
-/** What the oplog records of an index the server dropped, or of those it built. */
-type IndexChange =
+type OplogIndexChange =
   | { dropIndexes: string; index: string }
   | { commitIndexBuild: string; indexes: BuiltIndex[] }
   | ({ createIndexes: string } & BuiltIndex);
 
 interface OplogEntry {
   ts: Timestamp;
-  o: IndexChange;
+  o: OplogIndexChange;
 }
 
 async function tickets(): Promise<Collection> {
@@ -98,8 +95,7 @@ async function lastWrite(): Promise<Timestamp> {
   return entry.ts;
 }
 
-/** The index builds and drops the server committed on the collection after `since`, in order. */
-async function indexChanges(since: Timestamp): Promise<IndexChange[]> {
+async function indexChanges(since: Timestamp): Promise<OplogIndexChange[]> {
   const entries = await (
     await oplog()
   )
@@ -133,7 +129,6 @@ async function indexMoments(start: () => Promise<void>): Promise<Indexes[]> {
   return moments;
 }
 
-/** The declared keys no index of `indexes` leads with. */
 function unserved(indexes: Indexes): string[][] {
   return DECLARED_KEYS.filter(
     (wanted) =>

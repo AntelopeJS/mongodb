@@ -71,7 +71,6 @@ function peopleDefinition(): SchemaDefinition {
   };
 }
 
-/** The physical index that serves the queries of one instance on a declared index that is not unique. */
 function prefixedIndexName(indexId: string): string {
   return tieBreakIndexName(instanceIndexName(indexId));
 }
@@ -150,7 +149,6 @@ function collectWinningIndexes(explain: Document, found: Set<string>) {
   }
 }
 
-/** The indexes the plan of a query reads, and `BLOCKING_SORT` when it sorts what they answer. */
 async function usedIndexes(query: Query<unknown>): Promise<string[]> {
   const selection = await SelectionQuery.decode(query.build());
   const collection = await connection.GetCollection(selection.collection);

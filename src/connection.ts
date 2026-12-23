@@ -124,16 +124,11 @@ export interface SchemaDefinition {
 
 interface PhysicalIndex {
   name: string;
-  /** The name of the same declared index with `_id` as its last key, or without it when this one has it. */
-  otherName?: string;
+  formerName?: string;
   fields: string[];
   isUnique: boolean;
 }
 
-/**
- * Serves the queries of one instance that no declared index serves. It reads the rows in the order
- * they were stored, where a declared index would fetch them in the order of its own keys.
- */
 const INSTANCE_INDEX: PhysicalIndex = {
   name: "_instance",
   fields: [INSTANCE_FIELD],
@@ -185,12 +180,12 @@ function physicalIndex(
   fields: string[],
   isUnique: boolean,
 ): PhysicalIndex {
-  const otherName = tieBreakIndexName(name);
+  const tieBreakName = tieBreakIndexName(name);
   return isUnique || fields.includes(PRIMARY_KEY)
-    ? { name, otherName, fields, isUnique }
+    ? { name, formerName: tieBreakName, fields, isUnique }
     : {
-        name: otherName,
-        otherName: name,
+        name: tieBreakName,
+        formerName: name,
         fields: [...fields, PRIMARY_KEY],
         isUnique,
       };
@@ -220,7 +215,6 @@ function fieldsKey(fields: string[]): string {
   return fields.join(",");
 }
 
-/** The key pattern of an index without the `_id` that ends it. */
 function declaredKey(fields: string[]): string {
   return fieldsKey(
     fields.at(-1) === PRIMARY_KEY ? fields.slice(0, -1) : fields,
@@ -268,14 +262,10 @@ function servesWanted(index: ExistingIndex, wanted: PhysicalIndex): boolean {
   );
 }
 
-/**
- * Whether the wanted index takes the place of this one: it has either name of the wanted index, or
- * the same declared fields with the other uniqueness.
- */
 function isReplacedBy(index: ExistingIndex, wanted: PhysicalIndex): boolean {
   return (
     index.name === wanted.name ||
-    index.name === wanted.otherName ||
+    index.name === wanted.formerName ||
     (declaredKey(Object.keys(index.key)) === declaredKey(wanted.fields) &&
       (index.unique === true) !== wanted.isUnique)
   );
