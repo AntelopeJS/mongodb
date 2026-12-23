@@ -1,6 +1,6 @@
 import sinon from "sinon";
 import timers from "node:timers";
-import type { MongoClient } from "mongodb";
+import type { CommandStartedEvent, MongoClient } from "mongodb";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
 interface Deferred<Value> {
@@ -47,4 +47,18 @@ export function getConnectionUrl(client: MongoClient): string {
     ? `?replicaSet=${encodeURIComponent(replicaSet)}`
     : "";
   return `mongodb://${hosts}/${query}`;
+}
+
+/** Resolves once `client` sends its next `commandName` command. */
+export function waitForCommand(client: MongoClient, commandName: string) {
+  return new Promise<void>((resolve) => {
+    const onCommand = (event: CommandStartedEvent) => {
+      if (event.commandName !== commandName) {
+        return;
+      }
+      client.off("commandStarted", onCommand);
+      resolve();
+    };
+    client.on("commandStarted", onCommand);
+  });
 }
