@@ -126,6 +126,37 @@ export function ReadField(root: string, name: string): string | Document {
     : `${root}.${name}`;
 }
 
+/** Tells whether an object literal of an expression takes `name` as the name of a field. */
+export function NamesField(name: string): boolean {
+  return name !== "" && !name.startsWith("$") && !name.includes(".");
+}
+
+/**
+ * The record that holds `values` under `names`, as an expression. `$setField` writes the names an
+ * object literal does not take. Both leave out a field whose value is missing.
+ */
+export function RecordExpression(
+  names: string[],
+  values: DecodedOperand[],
+): Document {
+  if (names.every(NamesField)) {
+    return Object.fromEntries(names.map((name, i) => [name, values[i]]));
+  }
+  return {
+    $mergeObjects: names.map((name, i) =>
+      NamesField(name)
+        ? { [name]: values[i] }
+        : {
+            $setField: {
+              field: { $literal: name },
+              input: {},
+              value: values[i],
+            },
+          },
+    ),
+  };
+}
+
 export function DefaultConstant(
   data: string | Document,
   def: QueryStage<"key">["args"][1],
