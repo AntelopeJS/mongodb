@@ -376,9 +376,7 @@ export class AggregationPipeline extends PipelineCore {
     const setupStage: Document = {
       [group]: groupSetup,
     };
-    this.pipeline.push({
-      [this.wrappedObject ? "$addFields" : "$project"]: setupStage,
-    });
+    const setupAt = this.pipeline.length;
     const groupStage: Document = {
       _id: groupKey,
       [group]: { $first: `$${group}` },
@@ -399,7 +397,7 @@ export class AggregationPipeline extends PipelineCore {
       pipelineInserter,
       `$${group}`,
     ]);
-    const split = SplitGroupFields(fields, {
+    const split = SplitGroupFields(fields, root, {
       partitionBy: { k: { $ifNull: [groupKey, null] } },
       ...(sorted.length > 0 && {
         sortBy: Object.fromEntries(
@@ -407,11 +405,18 @@ export class AggregationPipeline extends PipelineCore {
         ),
       }),
     });
+    for (const field of split.inPlace) {
+      delete setupStage[field];
+    }
     if (split.windowed && sorted.length > 0) {
       setupStage[order] = Object.fromEntries(
         sorted.map(([path], at) => [`k${at}`, `$${path}`]),
       );
     }
+    const keepsRow = this.wrappedObject || split.inPlace.length > 0;
+    this.pipeline.splice(setupAt, 0, {
+      [keepsRow ? "$addFields" : "$project"]: setupStage,
+    });
     Object.assign(groupStage, split.accumulators);
     this.pipeline.push(
       ...split.beforeGroup,
