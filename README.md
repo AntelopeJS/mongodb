@@ -95,12 +95,19 @@ const users = client.db("my-project").collection("users");
 
 - Each schema table is one collection, `<schemaId>__<table>`, that every instance of the schema shares. Each document stores its instance in `_instance`.
 - `_id` is unique across instances, so use globally unique record identities.
-- Each declared index `<name>` becomes a MongoDB index `<name>__i` whose first field is `_instance`. An index declared with `crossInstance: true` also gets an index `<name>` without the prefix, for `CROSS_INSTANCE` queries. Without it, those queries still work, but they cannot use an index and log a warning once per index.
-- An index declared with `unique: true` makes its `<name>__i` index unique, so a key is unique per instance. The cross-instance index is never unique. A change of the flag rebuilds the index. The creation of a unique index fails while the instance holds duplicates. Schema initialization then logs the error and retries until you remove them.
+- Each declared index `<name>` becomes a MongoDB index `<name>__i__id`. Its first field is `_instance` and its last field is `_id`. An index declared with `crossInstance: true` also gets an index `<name>__id` without `_instance`, for `CROSS_INSTANCE` queries. Without it, those queries still work, but they cannot use an index and log a warning once per index.
+- `orderBy` breaks its ties on `_id`, so the pages of one sort list each row once. The `_id` at the end of each index lets that index serve the sort.
+- An index declared with `unique: true` becomes a unique index `<name>__i` without `_id`, so a key is unique per instance. A sort on it inside one instance has no ties. The cross-instance index is never unique. A change of the flag rebuilds the index. The creation of a unique index fails while the instance holds duplicates. Schema initialization then logs the error and retries until you remove them.
 - When MongoDB refuses a write for a duplicate key (code 11000), on `_id` or on a unique index, the module throws the `DuplicateKeyError` of the interface with the declared index name and fields.
 - Atomic mutations use a second client with `retryWrites` and `retryReads` turned off.
 
-Schema initialization drops an index only in two cases. The index has the name the module gives a declared index in MongoDB (`<name>__i`, or `<name>` for a cross-instance index) but other fields or another uniqueness. Or the index has the fields of such an index but another uniqueness. Any other index stays, such as an index `<name>` that leads with the declared field instead of `_instance`. To remove an index that no schema declares, drop it by hand, for example `db.getCollection("<schemaId>__<table>").dropIndex("<name>")`.
+Schema initialization builds the missing indexes, then drops the indexes they replace. It drops an index first only when the new one takes its name. It drops an index only in two cases. The index has a name the module gives a declared index in MongoDB (`<name>__i`, or `<name>` for a cross-instance index, with or without `__id`) but other fields or another uniqueness. Or the index has the declared fields of such an index but another uniqueness. Any other index stays, such as an index `<name>` that leads with the declared field instead of `_instance` when the index is not cross-instance. To remove an index that no schema declares, drop it by hand, for example `db.getCollection("<schemaId>__<table>").dropIndex("<name>")`.
+
+### Upgrade from version 1.9.2 or earlier
+
+Those versions build `<name>__i` and `<name>` without `_id`. The first start of a later version builds the new indexes, then drops the old ones. Each table keeps an index on every declared field during the change. The one exception is an index that becomes `unique: true` in that same start: it is dropped, then built again. Queries on a schema wait until its indexes are built, as on every start.
+
+Both versions can run on one database. The older version builds its own indexes again when it starts, and the next start of the later version drops them. After a permanent return to the older version, drop the indexes whose name ends with `__id` by hand.
 
 ## Documentation
 

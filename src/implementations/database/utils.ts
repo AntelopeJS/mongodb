@@ -4,10 +4,12 @@ import { generate as randomstring } from "randomstring";
 import type { QueryStage } from "@antelopejs/interface-database/common";
 import type { InstanceId } from "@antelopejs/interface-database/schema";
 
+export const PRIMARY_KEY = "_id";
 export const INSTANCE_FIELD = "_instance";
 export const BOOKKEEPING_COLLECTION = "__antelope_instances";
 const COLLECTION_NAME_SEPARATOR = "__";
 export const INSTANCE_INDEX_SUFFIX = "__i";
+const TIE_BREAK_INDEX_SUFFIX = "__id";
 
 export function collectionName(schemaId: string, tableName: string): string {
   if (
@@ -23,6 +25,11 @@ export function collectionName(schemaId: string, tableName: string): string {
 
 export function instanceIndexName(indexId: string): string {
   return `${indexId}${INSTANCE_INDEX_SUFFIX}`;
+}
+
+/** The name of the index `name` once `_id` ends its keys. */
+export function tieBreakIndexName(name: string): string {
+  return `${name}${TIE_BREAK_INDEX_SUFFIX}`;
 }
 
 /** Tells whether a value is a string, keeping what is known of its type. */

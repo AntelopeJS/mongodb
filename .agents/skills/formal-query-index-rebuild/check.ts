@@ -12,6 +12,7 @@ import { SchemaInitialized } from "../../../src/schema-initialization";
 import { exploreOrders, type Schedule } from "./explore";
 import { actor, FakeDatabase } from "./fake-mongo";
 import {
+  declaredFields,
   type Query,
   type QueryKind,
   RULES,
@@ -39,6 +40,8 @@ const BOUNDS = {
 };
 const DEFAULT_SEED = 969;
 const MAX_DEFAULT_JOBS = 4;
+/** What ends the name of an index whose last key is `_id`. */
+const TIE_BREAK_SUFFIX = "__id";
 
 /** Rules the code breaks today; SKILL.md records each one. */
 const FINDINGS: ReadonlySet<string> = new Set<keyof typeof RULES>([
@@ -81,6 +84,16 @@ function queryStages(kind: QueryKind, schemaId: string): QueryStage[] {
     { stage: "instance", options: { id: "tenant" }, args: [] },
     { stage: "table", options: { id: TABLE }, args: [] },
   ];
+}
+
+/** Rewrites the indexes of every collection as version 1.9.2 builds them. */
+function publishIndexes(database: FakeDatabase): void {
+  for (const index of [...database.collections.values()].flat()) {
+    if (index.name.endsWith(TIE_BREAK_SUFFIX)) {
+      index.name = index.name.slice(0, -TIE_BREAK_SUFFIX.length);
+      index.key = declaredFields(index.key);
+    }
+  }
 }
 
 function issueQuery(run: Run, database: FakeDatabase, kind: QueryKind): void {
@@ -142,6 +155,7 @@ async function runScenario(
   const run: Run = {
     schemaId,
     earlier: scenario.earlier,
+    earlierIsPublished: scenario.earlierIsPublished,
     latest: scenario.first,
     declarations: [],
     queries: [],
@@ -154,6 +168,9 @@ async function runScenario(
     await actor.run("earlier build", () =>
       InitializeSchema(run.schemaId, earlier),
     );
+    if (scenario.earlierIsPublished) {
+      publishIndexes(database);
+    }
     database.trace.length = 0;
   }
   database.step = (_label, apply) => schedule.step().then(apply);
@@ -185,7 +202,9 @@ async function runScenario(
 function describeRun(run: Run, problems: string[], picks: number[]): string {
   return [
     `picks [${picks.join(",")}]`,
-    ...(run.earlier ? [`earlier build: ${JSON.stringify(run.earlier)}`] : []),
+    ...(run.earlier
+      ? [`earlier build${run.earlierIsPublished ? " of 1.9.2" : ""}: ${JSON.stringify(run.earlier)}`]
+      : []),
     ...run.trace,
     ...problems.map((problem) => `=> ${problem}`),
   ]

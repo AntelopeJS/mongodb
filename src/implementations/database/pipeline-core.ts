@@ -8,7 +8,6 @@ import type {
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import {
-  PRIMARY_KEY,
   type ResolvedIndex,
   ResolveIndex,
   WarnIfNotCrossInstance,
@@ -17,7 +16,7 @@ import { GetCollection } from "../../connection";
 import { ToChangeEvent } from "./change-event";
 import { RequirePreImages } from "./instance-scope";
 import type { BsonDocument, BsonValue } from "./external-read";
-import type { DecodingContext } from "./utils";
+import { type DecodingContext, PRIMARY_KEY } from "./utils";
 import { DecodeFunction, DecodeValue } from "./expression";
 
 /** What a pipeline reads: its table and collection, the stages it starts from, and the context it decodes in. */

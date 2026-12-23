@@ -9,6 +9,7 @@ import { keyOf, type Read, type Snapshot } from "./fake-mongo";
 /** The one table of every scenario. */
 export const TABLE = "users";
 const INSTANCE_FIELD = "_instance";
+const PRIMARY_KEY = "_id";
 const MAX_LATER_ACTIONS = 3;
 
 /** A query through `RunQuery`: a read of the table, or the lifecycle stage listing instances. */
@@ -18,12 +19,14 @@ export type QueryKind = "read" | "listInstances";
 export type Action = { register: SchemaDefinition } | { query: QueryKind };
 
 /**
- * What the explorer runs under every order: the indexes a former release
+ * What the explorer runs under every order: the indexes a former start
  * left (`earlier`), a first registration, then up to three later
  * registrations of the same schema and queries on it, in order.
  */
 export interface Scenario {
   earlier: SchemaDefinition | undefined;
+  /** Whether version 1.9.2 left the earlier indexes, under its names and without `_id` as their last key. */
+  earlierIsPublished: boolean;
   first: SchemaDefinition;
   later: Action[];
 }
@@ -47,6 +50,7 @@ export interface Query {
 export interface Run {
   schemaId: string;
   earlier: SchemaDefinition | undefined;
+  earlierIsPublished: boolean;
   latest: SchemaDefinition;
   /** Every registration of the run, in order. */
   declarations: SchemaDefinition[];
@@ -61,6 +65,11 @@ interface WantedIndex {
   unique: boolean;
 }
 
+/** The keys of an index without the `_id` that ends them. */
+export function declaredFields(key: string[]): string[] {
+  return key.at(-1) === PRIMARY_KEY ? key.slice(0, -1) : key;
+}
+
 /** The physical indexes `InitializeSchema` is meant to leave for a table declaration. */
 function wantedIndexes(indexes: Record<string, IndexDefinition>): WantedIndex[] {
   const declared = Object.entries(indexes);
@@ -69,12 +78,11 @@ function wantedIndexes(indexes: Record<string, IndexDefinition>): WantedIndex[] 
   }
   return declared.flatMap(([indexId, index]) => {
     const fields = index.fields ?? [indexId];
-    const instancePrefixed = {
-      key: [INSTANCE_FIELD, ...fields],
-      unique: index.unique === true,
-    };
+    const instancePrefixed = index.unique
+      ? { key: [INSTANCE_FIELD, ...fields], unique: true }
+      : { key: [INSTANCE_FIELD, ...fields, PRIMARY_KEY], unique: false };
     return index.crossInstance
-      ? [instancePrefixed, { key: fields, unique: false }]
+      ? [instancePrefixed, { key: [...fields, PRIMARY_KEY], unique: false }]
       : [instancePrefixed];
   });
 }
@@ -86,7 +94,7 @@ function sameIndex(left: WantedIndex, right: WantedIndex): boolean {
 /**
  * What a query expecting the `wanted` indexes on `collection` would get
  * wrong from `indexes`: a wanted index that is missing, or another index on
- * its key that enforces the other uniqueness.
+ * its declared fields that enforces the other uniqueness.
  */
 function missing(indexes: Snapshot, collection: string, wanted: WantedIndex[]): string[] {
   const present = indexes.get(collection);
@@ -94,12 +102,15 @@ function missing(indexes: Snapshot, collection: string, wanted: WantedIndex[]): 
     return [`${collection}: no collection`];
   }
   return wanted.flatMap((index) => {
-    const sameKey = present.filter((each) => keyOf(each.key) === keyOf(index.key));
     const kind = `{${keyOf(index.key)}}${index.unique ? " unique" : ""}`;
-    if (!sameKey.some((each) => each.unique === index.unique)) {
+    if (!present.some((each) => sameIndex(each, index))) {
       return [`${collection}: no index ${kind}`];
     }
-    const stale = sameKey.find((each) => each.unique !== index.unique);
+    const stale = present.find(
+      (each) =>
+        keyOf(declaredFields(each.key)) === keyOf(declaredFields(index.key)) &&
+        each.unique !== index.unique,
+    );
     return stale ? [`${collection}: ${stale.name} conflicts with ${kind}`] : [];
   });
 }
@@ -231,6 +242,7 @@ const actionArb: fc.Arbitrary<Action> = fc.oneof(
 /** Scenarios: an optional earlier layout, a first registration, then up to three actions. */
 export const scenarioArb: fc.Arbitrary<Scenario> = fc.record({
   earlier: fc.option(declarationArb, { nil: undefined }),
+  earlierIsPublished: fc.boolean(),
   first: declarationArb,
   later: fc.array(actionArb, { minLength: 1, maxLength: MAX_LATER_ACTIONS }),
 });

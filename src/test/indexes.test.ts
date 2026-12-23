@@ -16,6 +16,7 @@ import { SelectionQuery } from "../implementations/database/selection";
 import {
   collectionName,
   instanceIndexName,
+  tieBreakIndexName,
 } from "../implementations/database/utils";
 
 interface Person {
@@ -26,6 +27,8 @@ interface Person {
   age: number;
   category: string;
   nickname: string;
+  badge: string;
+  skills: string[];
 }
 
 type SelectionKey = string | number | boolean;
@@ -49,6 +52,7 @@ const PEOPLE_PER_TENANT = 40;
 const CONCURRENT_INITIALIZATIONS = 4;
 const INSTANCE_INDEX = "_instance";
 const PRIMARY_INDEX = "_id_";
+const BLOCKING_SORT = "a blocking sort";
 
 function peopleDefinition(): SchemaDefinition {
   return {
@@ -60,9 +64,16 @@ function peopleDefinition(): SchemaDefinition {
         byNickname: { fields: ["nickname"] },
         fullName: { fields: ["lastName", "firstName"] },
         category: { crossInstance: true },
+        badge: { unique: true, crossInstance: true },
+        skills: { multi: true },
       },
     },
   };
+}
+
+/** The physical index that serves the queries of one instance on a declared index that is not unique. */
+function prefixedIndexName(indexId: string): string {
+  return tieBreakIndexName(instanceIndexName(indexId));
 }
 
 const definition = peopleDefinition();
@@ -76,6 +87,8 @@ function person(tenant: string, position: number): Person {
     age: position,
     category: `category-${position}`,
     nickname: `nickname-${position}`,
+    badge: `badge-${position}`,
+    skills: [`skill-${position % 3}`, `skill-${position % 5}`],
   };
 }
 
@@ -116,6 +129,8 @@ function collectIndexNames(plan: Document, found: Set<string>) {
   for (const [key, value] of Object.entries(plan)) {
     if (key === "indexName" && isIndexName(value)) {
       found.add(value);
+    } else if (key === "stage" && value === "SORT") {
+      found.add(BLOCKING_SORT);
     } else if (isPlanNode(value)) {
       collectIndexNames(value, found);
     }
@@ -135,6 +150,7 @@ function collectWinningIndexes(explain: Document, found: Set<string>) {
   }
 }
 
+/** The indexes the plan of a query reads, and `BLOCKING_SORT` when it sorts what they answer. */
 async function usedIndexes(query: Query<unknown>): Promise<string[]> {
   const selection = await SelectionQuery.decode(query.build());
   const collection = await connection.GetCollection(selection.collection);
@@ -188,17 +204,23 @@ describe("instance-prefixed indexes: index synchronization", () => {
 
   afterEach(() => sinon.restore());
 
-  it("leads every declared index with the instance field", async () => {
+  it("leads every declared index with the instance field, and ends it with _id unless it is unique", async () => {
     const keys = await indexKeysByName(SCHEMA_ID);
 
-    expect(keys[instanceIndexName("email")]).to.deep.equal({
+    expect(keys[prefixedIndexName("email")]).to.deep.equal({
       _instance: 1,
       email: 1,
+      _id: 1,
     });
-    expect(keys[instanceIndexName("fullName")]).to.deep.equal({
+    expect(keys[prefixedIndexName("fullName")]).to.deep.equal({
       _instance: 1,
       lastName: 1,
       firstName: 1,
+      _id: 1,
+    });
+    expect(keys[instanceIndexName("badge")]).to.deep.equal({
+      _instance: 1,
+      badge: 1,
     });
   });
 
@@ -222,12 +244,18 @@ describe("instance-prefixed indexes: index synchronization", () => {
   it("adds the unprefixed index only for crossInstance indexes", async () => {
     const keys = await indexKeysByName(SCHEMA_ID);
 
-    expect(keys.category).to.deep.equal({ category: 1 });
-    expect(keys[instanceIndexName("category")]).to.deep.equal({
+    expect(keys[tieBreakIndexName("category")]).to.deep.equal({
+      category: 1,
+      _id: 1,
+    });
+    expect(keys[prefixedIndexName("category")]).to.deep.equal({
       _instance: 1,
       category: 1,
+      _id: 1,
     });
-    expect(keys).not.to.have.any.keys("email", "age", "fullName");
+    expect(keys).not.to.have.any.keys(
+      ...["email", "age", "fullName"].map(tieBreakIndexName),
+    );
   });
 
   it("tolerates concurrent initializations of the same collection", async () => {
@@ -242,8 +270,11 @@ describe("instance-prefixed indexes: index synchronization", () => {
     const keys = await indexKeysByName(CONCURRENT_SCHEMA_ID);
     expect(keys).to.have.all.keys(
       PRIMARY_INDEX,
-      "category",
-      ...Object.keys(definition[TABLE].indexes).map(instanceIndexName),
+      ...["category", "badge"].map(tieBreakIndexName),
+      ...["email", "age", "byNickname", "fullName", "category", "skills"].map(
+        prefixedIndexName,
+      ),
+      instanceIndexName("badge"),
     );
   });
 
@@ -258,9 +289,10 @@ describe("instance-prefixed indexes: index synchronization", () => {
     const keys = await indexKeysByName(LEGACY_SCHEMA_ID);
     expect(keys.email).to.deep.equal({ email: 1 });
     expect(keys[INSTANCE_INDEX]).to.deep.equal({ _instance: 1 });
-    expect(keys[instanceIndexName("email")]).to.deep.equal({
+    expect(keys[prefixedIndexName("email")]).to.deep.equal({
       _instance: 1,
       email: 1,
+      _id: 1,
     });
   });
 
@@ -280,7 +312,7 @@ describe("instance-prefixed indexes: index synchronization", () => {
     );
 
     const keys = await indexKeysByName(SHARED_FIELDS_SCHEMA_ID);
-    expect(keys).to.have.all.keys(PRIMARY_INDEX, instanceIndexName("email"));
+    expect(keys).to.have.all.keys(PRIMARY_INDEX, prefixedIndexName("email"));
   });
 });
 
@@ -298,7 +330,7 @@ describe("instance-prefixed indexes: query plans", () => {
       .getAll(`person-3@${TENANT}.test`, "email");
 
     expect(await usedIndexes(query)).to.deep.equal([
-      instanceIndexName("email"),
+      prefixedIndexName("email"),
     ]);
   });
 
@@ -309,33 +341,33 @@ describe("instance-prefixed indexes: query plans", () => {
       .getAll(`person-3@${DEFAULT_TENANT}.test`, "email");
 
     expect(await usedIndexes(query)).to.deep.equal([
-      instanceIndexName("email"),
+      prefixedIndexName("email"),
     ]);
   });
 
   it("serves a scoped between with the prefixed index", async () => {
     const query = schema.instance(TENANT).table(TABLE).between("age", 5, 8);
 
-    expect(await usedIndexes(query)).to.deep.equal([instanceIndexName("age")]);
+    expect(await usedIndexes(query)).to.deep.equal([prefixedIndexName("age")]);
   });
 
   it("serves a scoped orderBy with the prefixed index", async () => {
     const query = schema.instance(TENANT).table(TABLE).orderBy("age");
 
-    expect(await usedIndexes(query)).to.deep.equal([instanceIndexName("age")]);
+    expect(await usedIndexes(query)).to.deep.equal([prefixedIndexName("age")]);
   });
 
   it("serves a default-instance orderBy with the prefixed index", async () => {
     const query = schema.instance().table(TABLE).orderBy("age");
 
-    expect(await usedIndexes(query)).to.deep.equal([instanceIndexName("age")]);
+    expect(await usedIndexes(query)).to.deep.equal([prefixedIndexName("age")]);
   });
 
   it("serves a scoped compound orderBy with the prefixed index", async () => {
     const query = schema.instance(TENANT).table(TABLE).orderBy("fullName");
 
     expect(await usedIndexes(query)).to.deep.equal([
-      instanceIndexName("fullName"),
+      prefixedIndexName("fullName"),
     ]);
   });
 
@@ -346,7 +378,31 @@ describe("instance-prefixed indexes: query plans", () => {
       .getAll(["last-1", "first-5"], "fullName");
 
     expect(await usedIndexes(query)).to.deep.equal([
-      instanceIndexName("fullName"),
+      prefixedIndexName("fullName"),
+    ]);
+  });
+
+  it("serves a scoped orderBy on a multi index with that index", async () => {
+    const query = schema.instance(TENANT).table(TABLE).orderBy("skills");
+
+    expect(await usedIndexes(query)).to.deep.equal([
+      prefixedIndexName("skills"),
+    ]);
+  });
+
+  it("serves a scoped orderBy on a unique index with that index", async () => {
+    const query = schema.instance(TENANT).table(TABLE).orderBy("badge");
+
+    expect(await usedIndexes(query)).to.deep.equal([
+      instanceIndexName("badge"),
+    ]);
+  });
+
+  it("serves a cross-instance orderBy on a unique index with the unprefixed index", async () => {
+    const query = schema.instance(CROSS_INSTANCE).table(TABLE).orderBy("badge");
+
+    expect(await usedIndexes(query)).to.deep.equal([
+      tieBreakIndexName("badge"),
     ]);
   });
 
@@ -356,7 +412,9 @@ describe("instance-prefixed indexes: query plans", () => {
       .table(TABLE)
       .getAll("category-3", "category");
 
-    expect(await usedIndexes(query)).to.deep.equal(["category"]);
+    expect(await usedIndexes(query)).to.deep.equal([
+      tieBreakIndexName("category"),
+    ]);
   });
 
   it("serves a cross-instance orderBy with the unprefixed index", async () => {
@@ -365,7 +423,9 @@ describe("instance-prefixed indexes: query plans", () => {
       .table(TABLE)
       .orderBy("category");
 
-    expect(await usedIndexes(query)).to.deep.equal(["category"]);
+    expect(await usedIndexes(query)).to.deep.equal([
+      tieBreakIndexName("category"),
+    ]);
   });
 });
 

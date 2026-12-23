@@ -222,10 +222,14 @@ describe("duplicate keys: index synchronization", () => {
 
   it("makes an existing index unique once declared so, and back", async () => {
     await membersSchema(SYNC_SCHEMA_ID, membersDefinition(false));
-    expect((await indexUniqueness()).byEmail__i).to.equal(false);
+    expect(await indexUniqueness())
+      .to.include({ byEmail__i__id: false })
+      .and.not.have.property("byEmail__i");
 
     const schema = await membersSchema(SYNC_SCHEMA_ID, membersDefinition(true));
-    expect((await indexUniqueness()).byEmail__i).to.equal(true);
+    expect(await indexUniqueness())
+      .to.include({ byEmail__i: true })
+      .and.not.have.property("byEmail__i__id");
     await schema.instance(TENANT).table(TABLE).insert(member("j")).run();
     await expectDuplicateRefusal(
       schema
@@ -238,13 +242,15 @@ describe("duplicate keys: index synchronization", () => {
     );
 
     await membersSchema(SYNC_SCHEMA_ID, membersDefinition(false));
-    expect((await indexUniqueness()).byEmail__i).to.equal(false);
+    expect(await indexUniqueness())
+      .to.include({ byEmail__i__id: false })
+      .and.not.have.property("byEmail__i");
   });
 
   it("keeps the cross-instance companion of a unique index non-unique", async () => {
     const uniqueness = await indexUniqueness();
 
     expect(uniqueness.team__i).to.equal(true);
-    expect(uniqueness.team).to.equal(false);
+    expect(uniqueness.team__id).to.equal(false);
   });
 });
