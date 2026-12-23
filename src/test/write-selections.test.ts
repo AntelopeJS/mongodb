@@ -140,6 +140,11 @@ const SELECTIONS: SelectedTasks[] = [
     expected: ids(5, 6),
   },
   {
+    of: "the rows that pass every filter of its query",
+    select: () => Tasks().getAll(INSTANCES[1], "_instance"),
+    expected: [],
+  },
+  {
     of: "a slice across instances",
     select: () => Tasks(CROSS_INSTANCE).orderBy("rank").slice(0, 2),
     expected: INSTANCES.map((instance) => taskId(instance, 1)),
