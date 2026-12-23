@@ -31,6 +31,7 @@ import {
   IsConstantValue,
 } from "./expression";
 import {
+  MatchKeys,
   ResolveIndex,
   type ResolvedIndex,
   SingleIndexField,
@@ -320,7 +321,7 @@ export class SelectionQuery extends AggregationPipeline {
       return;
     }
     if (IsConstantValue(key)) {
-      this.pipeline.push({ $match: { _id: key } });
+      this.pipeline.push({ $match: { _id: { $eq: key } } });
       return;
     }
     const value = await DecodeValue(key, this.context);
@@ -359,7 +360,9 @@ export class SelectionQuery extends AggregationPipeline {
   private async singleFieldKeysFilter(field: string, rawValue: IndexKeys) {
     const isList = Array.isArray(rawValue);
     if (IsConstantValue(rawValue)) {
-      return { [field]: isList ? { $in: rawValue } : rawValue };
+      return isList
+        ? MatchKeys(field, rawValue)
+        : { [field]: { $eq: rawValue } };
     }
     const value = await DecodeValue(rawValue, this.context);
     const operator = isList ? "$in" : "$eq";
@@ -381,7 +384,7 @@ export class SelectionQuery extends AggregationPipeline {
       return { $expr: { $or: conditions } };
     }
     const documents = tuples.map((tuple) =>
-      Object.fromEntries(fields.map((field, i) => [field, tuple[i]])),
+      Object.fromEntries(fields.map((field, i) => [field, { $eq: tuple[i] }])),
     );
     return documents.length === SINGLE_KEY ? documents[0] : { $or: documents };
   }

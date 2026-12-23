@@ -107,7 +107,9 @@ export function KeysFilter(
     return KeyMatch(RequireKey(external), values);
   }
   const filters = values.map((value) =>
-    NativeFilter(external, { $eq: [`$$ROOT.${field}`, value] }),
+    NativeFilter(external, {
+      $eq: [`$$ROOT.${field}`, { $literal: value }],
+    }),
   );
   if (!filters.every((filter) => filter !== undefined)) {
     return undefined;
