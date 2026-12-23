@@ -414,8 +414,8 @@ export class SelectionQuery extends AggregationPipeline {
     return super.stage_filter(stage);
   }
 
-  protected override breaksTies(index: ResolvedIndex): boolean {
-    return super.breaksTies(index) && !SortsWithoutId(this, index);
+  protected override endsSortWithId(index: ResolvedIndex): boolean {
+    return super.endsSortWithId(index) && !SortsWithoutId(this, index);
   }
 
   protected override async stage_slice(stage: QueryStage<"slice">) {

@@ -337,8 +337,7 @@ export class PipelineCore {
     return this;
   }
 
-  /** Whether a sort on `index` ends with `_id`, which orders the rows that share a sorted value. */
-  protected breaksTies(index: ResolvedIndex): boolean {
+  protected endsSortWithId(index: ResolvedIndex): boolean {
     return !index.fields.includes(PRIMARY_KEY);
   }
 
@@ -347,7 +346,7 @@ export class PipelineCore {
     assert(!this.isChangeStream, "OrderBy not supported in change streams");
     const index = this.resolveQueriedIndex(stage.options.index);
     const direction = stage.options.direction === "desc" ? -1 : 1;
-    const fields = this.breaksTies(index)
+    const fields = this.endsSortWithId(index)
       ? [...index.fields, PRIMARY_KEY]
       : index.fields;
     this.pipeline.push({

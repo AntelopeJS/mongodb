@@ -53,15 +53,14 @@ const schema = new Schema<Tables>(SCHEMA_ID, {
   },
 });
 
-/** An id whose order has nothing to do with the order the rows are inserted in. */
-function id(name: string): string {
+function shuffledId(name: string): string {
   return createHash("sha256").update(name).digest("hex");
 }
 
 const tickets: Ticket[] = Array.from({ length: TICKETS }, (_, position) => {
   const status = STATUSES[position % STATUSES.length];
   return {
-    _id: id(`ticket-${position}`),
+    _id: shuffledId(`ticket-${position}`),
     status,
     queue: status,
     owner: OWNERS[position % OWNERS.length],
@@ -72,7 +71,7 @@ const tickets: Ticket[] = Array.from({ length: TICKETS }, (_, position) => {
 
 function badges(instance: number): Badge[] {
   return Array.from({ length: BADGES_PER_INSTANCE }, (_, position) => ({
-    _id: id(`badge-${instance}-${position}`),
+    _id: shuffledId(`badge-${instance}-${position}`),
     code: `code-${position}`,
     serial: `serial-${position}`,
   }));
@@ -95,8 +94,7 @@ function compare(left: string, right: string): number {
   return left < right ? -1 : 1;
 }
 
-/** The ids of `rows` ranked on `value`, ties on `_id`, both in `direction`. */
-function ranked<Ranked extends Row>(
+function rankedIds<Ranked extends Row>(
   rows: Ranked[],
   value: (row: Ranked) => string,
   direction: Direction,
@@ -110,8 +108,7 @@ function ranked<Ranked extends Row>(
   );
 }
 
-/** How many rows the server fetches before the page is cut out of the sorted table. */
-async function examinedToSort(query: Query<unknown>): Promise<number> {
+async function rowsFetchedToSort(query: Query<unknown>): Promise<number> {
   const { collection, pipeline } = await SelectionQuery.decode(query.build());
   const explain = await (
     await GetCollection(collection)
@@ -125,7 +122,6 @@ async function examinedToSort(query: Query<unknown>): Promise<number> {
 
 type Page = (offset: number) => Promise<{ _id: string }[]>;
 
-/** Asserts that the pages list `expected` in order, with a write to the listed tickets between two pages. */
 async function expectPages(page: Page, expected: string[]) {
   const ids: string[] = [];
   for (let offset = 0; offset < expected.length; offset += PAGE) {
@@ -199,7 +195,7 @@ describe("pages of rows that share the sorted value", () => {
     expect(rows).to.deep.equal(
       await Promise.all(rows.map((row) => Tickets().get(row._id).run())),
     );
-    expect(await examinedToSort(page())).to.equal(0);
+    expect(await rowsFetchedToSort(page())).to.equal(0);
   });
 
   after(async () => {
@@ -213,7 +209,7 @@ describe("pages of rows that share the sorted value", () => {
       it(`list each row once, sorted on ${on} ${direction}`, async () => {
         await expectPages(
           page(Tickets(), direction),
-          ranked(tickets, (ticket) => value(ticket, direction), direction),
+          rankedIds(tickets, (ticket) => value(ticket, direction), direction),
         );
       });
 
@@ -223,7 +219,7 @@ describe("pages of rows that share the sorted value", () => {
 
         await expectPages(
           page(Tickets().getAll(owner, "owner"), direction),
-          ranked(owned, (ticket) => value(ticket, direction), direction),
+          rankedIds(owned, (ticket) => value(ticket, direction), direction),
         );
       });
     }
@@ -233,7 +229,7 @@ describe("pages of rows that share the sorted value", () => {
         await expectPages(
           (offset) =>
             Badges().orderBy(field, direction).slice(offset, PAGE).run(),
-          ranked(badgeInstances.flat(), (badge) => badge[field], direction),
+          rankedIds(badgeInstances.flat(), (badge) => badge[field], direction),
         );
       });
     }
