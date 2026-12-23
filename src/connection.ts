@@ -1,6 +1,7 @@
 import {
   type Collection,
   type Db,
+  type IndexDescription,
   MongoClient,
   type MongoClientOptions,
   MongoServerError,
@@ -271,6 +272,14 @@ function isReplacedBy(index: ExistingIndex, wanted: PhysicalIndex): boolean {
   );
 }
 
+function indexDescription(index: PhysicalIndex): IndexDescription {
+  return {
+    key: new Map(index.fields.map((field) => [field, 1 as const])),
+    name: index.name,
+    unique: index.isUnique,
+  };
+}
+
 /**
  * Creates the indexes in one round trip. The server refuses the whole batch
  * when one index fails, so a failed batch creates them one by one: an error-85
@@ -286,13 +295,7 @@ async function createIndexesTogether(
   }
   signal?.throwIfAborted();
   try {
-    await collection.createIndexes(
-      wantedIndexes.map((wanted) => ({
-        key: new Map(wanted.fields.map((field) => [field, 1 as const])),
-        name: wanted.name,
-        unique: wanted.isUnique,
-      })),
-    );
+    await collection.createIndexes(wantedIndexes.map(indexDescription));
   } catch (err) {
     if (!(err instanceof MongoServerError)) throw err;
     for (const wanted of wantedIndexes) {
@@ -300,6 +303,24 @@ async function createIndexesTogether(
       await createIndexIfAbsent(collection, wanted);
     }
   }
+}
+
+/**
+ * Resolves once a finished index serves each wanted one. MongoDB also lists an index that another
+ * instance still builds, and refuses at once the same keys under another name. A request for the
+ * listed index waits for the end of its build, and builds the index when that build failed.
+ */
+async function finishIndexes(
+  collection: Collection,
+  wantedIndexes: PhysicalIndex[],
+) {
+  const current = await collection.indexes();
+  const serving = wantedIndexes.map(
+    (wanted) =>
+      current.find((index) => servesWanted(index, wanted)) ??
+      indexDescription(wanted),
+  );
+  await collection.createIndexes([...new Set(serving)]);
 }
 
 /**
@@ -336,11 +357,13 @@ async function syncIndexes(
     signal,
   );
   await createIndexesTogether(collection, missing, signal);
-  await dropIndexesIfPresent(
-    collection,
-    replaced.filter((index) => !holdsWantedName(index)),
-    signal,
-  );
+  const former = replaced.filter((index) => !holdsWantedName(index));
+  if (former.length === 0) {
+    return;
+  }
+  signal?.throwIfAborted();
+  await finishIndexes(collection, wantedIndexes);
+  await dropIndexesIfPresent(collection, former, signal);
 }
 
 async function initializeTable(

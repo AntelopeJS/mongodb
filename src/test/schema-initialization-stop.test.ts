@@ -1,7 +1,6 @@
 import sinon from "sinon";
 import { expect } from "chai";
 import { Logging } from "@antelopejs/interface-core/logging";
-import type { CommandStartedEvent, MongoClient } from "mongodb";
 import { internal as mongoInternal } from "@antelopejs/interface-mongodb";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 import { internal as coreInternal } from "@antelopejs/interface-core/internal";
@@ -20,6 +19,7 @@ import {
   getConnectionUrl,
   schema,
   useFakeGlobalTimeouts,
+  waitForCommand,
   waitForNextTurn,
 } from "./schema-initialization-helpers";
 
@@ -55,19 +55,6 @@ function createTables(count: number): SchemaDefinition {
       schema.records,
     ]),
   );
-}
-
-function waitForCommand(client: MongoClient, commandName: string) {
-  return new Promise<void>((resolve) => {
-    const onCommand = (event: CommandStartedEvent) => {
-      if (event.commandName !== commandName) {
-        return;
-      }
-      client.off("commandStarted", onCommand);
-      resolve();
-    };
-    client.on("commandStarted", onCommand);
-  });
 }
 
 async function listSchemaCollections(schemaId: string): Promise<string[]> {

@@ -1,14 +1,17 @@
 import { expect } from "chai";
+import { setTimeout } from "node:timers/promises";
 import type { Collection, Document, Timestamp } from "mongodb";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
 import * as connection from "../connection";
 import { collectionName } from "../implementations/database/utils";
+import { waitForCommand } from "./schema-initialization-helpers";
 
 const SCHEMA_ID = "index-upgrade";
 const TABLE = "tickets";
 const COLLECTION = collectionName(SCHEMA_ID, TABLE);
 const ROWS = 200;
+const POLL_MS = 10;
 
 const definition: SchemaDefinition = {
   [TABLE]: {
@@ -35,6 +38,15 @@ const PUBLISHED_INDEXES: [string, string[], boolean][] = [
   ["code__i", ["_instance", "code"], true],
   ["byOwner__i", ["_instance", "owner", "status"], false],
 ];
+
+const UPGRADED = new Map([
+  ["_id_", ["_id"]],
+  ["_instance", ["_instance"]],
+  ["status__i__id", ["_instance", "status", "_id"]],
+  ["status__id", ["status", "_id"]],
+  ["code__i", ["_instance", "code"]],
+  ["byOwner__i__id", ["_instance", "owner", "status", "_id"]],
+]);
 
 type Indexes = Map<string, string[]>;
 
@@ -129,6 +141,52 @@ async function indexMoments(start: () => Promise<void>): Promise<Indexes[]> {
   return moments;
 }
 
+async function holdIndexBuilds(mode: "alwaysOn" | "off") {
+  await (
+    await connection.GetDatabase()
+  ).client
+    .db("admin")
+    .command({ configureFailPoint: "hangAfterStartingIndexBuild", mode });
+}
+
+async function buildingIndexes(): Promise<string[]> {
+  const indexes = await (
+    await tickets()
+  )
+    .aggregate<{ name: string; building?: boolean }>([{ $indexStats: {} }])
+    .toArray();
+  return indexes.filter((index) => index.building).map((index) => index.name);
+}
+
+async function abortIndexBuild() {
+  const aborted = (await connection.GetDatabase()).command({
+    dropIndexes: COLLECTION,
+    index: await buildingIndexes(),
+  });
+  await holdIndexBuilds("off");
+  await aborted;
+}
+
+async function startAgainDuringBuild(
+  endBuild: () => Promise<void>,
+): Promise<void> {
+  await holdIndexBuilds("alwaysOn");
+  try {
+    const first = startThisVersion();
+    while ((await buildingIndexes()).length === 0) {
+      await setTimeout(POLL_MS);
+    }
+    const { client } = await connection.GetDatabase();
+    const waiting = waitForCommand(client, "createIndexes");
+    const second = startThisVersion();
+    await Promise.race([second, waiting]);
+    await endBuild();
+    await Promise.all([first, second]);
+  } finally {
+    await holdIndexBuilds("off");
+  }
+}
+
 function unserved(indexes: Indexes): string[][] {
   return DECLARED_KEYS.filter(
     (wanted) =>
@@ -162,17 +220,20 @@ describe("a start on the indexes of the published version", () => {
 
     expect(moments.length).to.be.greaterThan(1);
     expect(moments.map(unserved)).to.deep.equal(moments.map(() => []));
-    expect(await currentIndexes()).to.deep.equal(
-      new Map([
-        ["_id_", ["_id"]],
-        ["_instance", ["_instance"]],
-        ["status__i__id", ["_instance", "status", "_id"]],
-        ["status__id", ["status", "_id"]],
-        ["code__i", ["_instance", "code"]],
-        ["byOwner__i__id", ["_instance", "owner", "status", "_id"]],
-      ]),
-    );
+    expect(await currentIndexes()).to.deep.equal(UPGRADED);
   });
+
+  for (const [title, endBuild] of [
+    ["ends", () => holdIndexBuilds("off")],
+    ["fails", abortIndexBuild],
+  ] as const) {
+    it(`keeps the indexes it replaces until the build of another instance ${title}`, async () => {
+      const moments = await indexMoments(() => startAgainDuringBuild(endBuild));
+
+      expect(moments.map(unserved)).to.deep.equal(moments.map(() => []));
+      expect(await currentIndexes()).to.deep.equal(UPGRADED);
+    });
+  }
 
   it("changes no index the second time", async () => {
     await startThisVersion();

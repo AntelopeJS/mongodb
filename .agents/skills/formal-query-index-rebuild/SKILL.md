@@ -7,7 +7,7 @@ description: Exhaustive interleaving check, with fast-check and a step scheduler
 
 `Schemas.register` starts an index build in the background. Every query on the schema first awaits `SchemaInitialized(schemaId)`, the readiness barrier, which opens once the build has made every declared index (#59). Registering the schema again supersedes the build under way; the replacement starts only once the superseded attempt has settled, so two builds never sync one collection at once (#61). A break here lets a write land before its unique index exists, so racing inserts of one key all succeed, or leaves a collection with the wrong uniqueness after two builds interleave their `createIndexes` and `dropIndex` calls.
 
-A build creates the missing indexes first, then drops the ones they replace. Every table gets the `_instance` index. The key of a declared index that is not unique ends with `_id`, and its name ends with `__id`, so it can stand beside the index of the same declaration that versions up to 1.9.2 build without `_id`.
+A build creates the missing indexes first. When it has indexes to replace, it then asks for every declared index again, because MongoDB answers that request only once an index another instance builds is finished. It drops the replaced indexes last. Every table gets the `_instance` index. The key of a declared index that is not unique ends with `_id`, and its name ends with `__id`, so it can stand beside the index of the same declaration that versions up to 1.9.2 build without `_id`.
 
 The check runs the real code of `src/`, compiled with this folder, against `fake-mongo.ts`, an in-memory database that answers the driver calls `InitializeSchema` makes with the error codes mongod 8.0.8 returns. Queries go through the real `RunQuery`: a read of the table reaches the fake's `aggregate`, and the `listInstances` lifecycle stage reaches its `find`. Each driver call is one indivisible step, as one round trip to mongod is. fast-check draws the scenarios with a fixed seed, and `explore.ts` runs each scenario under every order of its steps: every way the builds, the registrations and the queries can interleave.
 
@@ -29,10 +29,10 @@ node .agents/skills/formal-query-index-rebuild/check.mjs --full   # full bounds
 
 | Bounds | Scenarios | Orders per scenario, at most | Orders run | Scenarios cut short | Wall time |
 | --- | --- | --- | --- | --- | --- |
-| CI (default) | 1,000 | 5,000 | 69,973 | 0 | 9 s |
-| Full (`--full`) | 3,000 | 20,000 | 223,331 | 0 | 17 s |
+| CI (default) | 1,000 | 5,000 | 110,921 | 0 | 12 s |
+| Full (`--full`) | 3,000 | 20,000 | 360,534 | 0 | 23 s |
 
-Times are the median of four runs with the default `--jobs` (4) on a 4-core machine at a load of 2 to 3, `tsc` included. With `--jobs 1`, one run of each took 17 s and 37 s. No scenario reaches the cap at HEAD, so every order of every drawn scenario runs.
+Times are the median of four runs with the default `--jobs` (4) on a 4-core machine at a load of 2 to 4, `tsc` included. With `--jobs 1`, one run of each took 21 s and 61 s. No scenario reaches the cap at HEAD, so every order of every drawn scenario runs.
 
 - Exit 0 means every rule that held still holds, and each finding still breaks.
 - Exit 1 means a rule changed. `BROKEN` names a rule that held and now breaks, followed by the shortest counterexample of the scenario that broke it. `HOLDS` names a finding that no longer breaks. The check stops after the first scenario that breaks a rule outside the findings, so a failing run ends in seconds; the rules it did not get to judge print on a `not judged` line.
@@ -88,11 +88,11 @@ Replay a counterexample on `dist/`, built by `pnpm run build`, against a real mo
 | Part of the check | Code |
 | --- | --- |
 | registration | `Schemas.register` (implementations/database/schema.ts:34-43), `StartSchemaInitialization`, `CancelSchemaInitialization` (schema-initialization.ts:54-80) |
-| build | `runAttempt` and `handleSuccess` (schema-initialization.ts:161-207), `InitializeSchema` and its index helpers (connection.ts:125-385) |
-| query | `RunQuery` with a table read and with `listInstances` (implementations/database/query.ts:50-91): the barrier awaits in `tryHandleLifecycle` (query.ts:64) and `SelectionQuery.decode` (implementations/database/selection.ts:129), over `SchemaInitialized` (schema-initialization.ts:91-93) |
-| driver | `Connect` and `GetDatabase` (connection.ts:44-109) over `fake-mongo.ts` |
+| build | `runAttempt` and `handleSuccess` (schema-initialization.ts:161-207), `InitializeSchema` and its index helpers (connection.ts:126-408) |
+| query | `RunQuery` with a table read and with `listInstances` (implementations/database/query.ts:50-91): the barrier awaits in `tryHandleLifecycle` (query.ts:64) and `SelectionQuery.decode` (implementations/database/selection.ts:130), over `SchemaInitialized` (schema-initialization.ts:91-93) |
+| driver | `Connect` and `GetDatabase` (connection.ts:45-110) over `fake-mongo.ts` |
 
-The sync commit is `4498120`, on the branch of the pull request that ended the non-unique indexes with `_id`.
+The sync commit is `c9660c7`, on the branch of the pull request that made a build wait for the indexes another instance builds.
 
 ## Bounds and what is left out
 
@@ -104,7 +104,7 @@ A pass covers the drawn scenarios under every order of their steps, at the bound
 - `stop`, `start`, `destroy` and `unregister` while a build runs. `schema-initialization-stop.test.ts` and `schema-readiness.test.ts` cover them on a real mongod.
 - the failure path of `runAttempt` and its retry (schema-initialization.ts:180-183, 209-239). No scenario makes a build fail at HEAD: the fake fails only on index conflicts, which the code avoids. Network errors, timeouts and the retry they start are left to `schema-initialization.test.ts` and `schema-readiness.test.ts`.
 - the external mode, which registers through `RegisterExternalSchema` and builds no index.
-- two module instances building the same collection. `index-upgrade.test.ts` starts the layout of 1.9.2 and this one in turn on a real mongod.
+- two module instances building the same collection. The fake finishes an index in the step that creates it, so removing the wait of `finishIndexes` passes here. `index-upgrade.test.ts` starts a second instance during the build of the first on a real mongod, and starts the layout of 1.9.2 and this one in turn.
 
 ## Confirm the check can fail
 
@@ -116,11 +116,11 @@ Each scratch change was applied to `src/` in a scratch worktree at the sync comm
 | Remove the barrier of #59: `SchemaInitialized` returns `Promise.resolve()` | `BROKEN ReadSeesDeclaredIndexes` |
 | Drop the `isCurrentTask` check in `handleSuccess`: a superseded build's success opens the new build's barrier | `BROKEN ReadSeesDeclaredIndexes` |
 | Drop the barrier await in `tryHandleLifecycle` (query.ts:64) | `BROKEN ReadSeesDeclaredIndexes` |
-| Drop the barrier await in `SelectionQuery.decode` (selection.ts:129) | `BROKEN ReadSeesDeclaredIndexes` |
-| `isReplacedBy` ignores an index on the declared fields with the other uniqueness (connection.ts:269-270) | `BROKEN ReadSeesDeclaredIndexes`, `BROKEN SettledMatchesLatest` |
+| Drop the barrier await in `SelectionQuery.decode` (selection.ts:130) | `BROKEN ReadSeesDeclaredIndexes` |
+| `isReplacedBy` ignores an index on the declared fields with the other uniqueness (connection.ts:270-271) | `BROKEN ReadSeesDeclaredIndexes`, `BROKEN SettledMatchesLatest` |
 | `StartSchemaInitialization` resolves the old readiness promise before it cancels the task, so waiting queries run during the replacement build | `BROKEN ReadSeesDeclaredIndexes` |
 | `StartSchemaInitialization` drops the old task without rejecting its readiness promise, so waiting queries hang | `BROKEN QuerySettles` |
-| `syncIndexes` drops and rebuilds the indexes that already serve the declaration (connection.ts:324-337) | `BROKEN InFlightReadKeepsUnchangedIndexes` |
-| `syncIndexes` keeps the indexes it replaces (connection.ts:339-343) | `BROKEN ReadSeesDeclaredIndexes`, `BROKEN SettledMatchesLatest` |
+| `syncIndexes` drops and rebuilds the indexes that already serve the declaration (connection.ts:344-358) | `BROKEN InFlightReadKeepsUnchangedIndexes` |
+| `syncIndexes` keeps the indexes it replaces (connection.ts:366) | `BROKEN ReadSeesDeclaredIndexes`, `BROKEN SettledMatchesLatest` |
 
 The rules a run reports depend on the first scenario that breaks one, so a table row lists what that scenario broke. The counterexample of the undone #61 under the CI bounds: version 1.9.2 left `email__i`, build 1 wants `mail` unique over the same field and reads the indexes, the schema is registered again with `email` not unique, build 2 reads the indexes while build 1 runs, build 1 creates `mail__i` unique, and build 2, which never saw `mail__i`, creates `email__i__id` and opens the barrier. The collection keeps the unique `mail__i` for good. Through the verification skill, `pnpm exec antelopejs-verify formal <run>` on a scratch commit reverting #61 prints `FAIL formal-query-index-rebuild`.
