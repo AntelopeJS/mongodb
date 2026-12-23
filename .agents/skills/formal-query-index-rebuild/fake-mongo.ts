@@ -201,11 +201,18 @@ export class FakeDatabase {
         });
       },
       createIndexes: (
-        specs: { key: Map<string, number>; name: string; unique?: boolean }[],
+        specs: {
+          key: Map<string, number> | Record<string, number>;
+          name: string;
+          unique?: boolean;
+        }[],
       ) => {
         const wanted = specs.map((spec) => ({
           name: spec.name,
-          key: [...spec.key.keys()],
+          key:
+            spec.key instanceof Map
+              ? [...spec.key.keys()]
+              : Object.keys(spec.key),
           unique: spec.unique === true,
         }));
         return this.call(

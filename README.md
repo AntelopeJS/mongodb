@@ -108,6 +108,8 @@ Schema initialization builds the missing indexes, then drops the indexes they re
 
 Those versions build `<name>__i` and `<name>` without `_id`. The first start of a later version builds the new indexes, then drops the old ones. Each table keeps an index on every declared field during the change. The one exception is an index that becomes `unique: true` in that same start: it is dropped, then built again. Queries on a schema wait until its indexes are built, as on every start.
 
+An instance that starts while another one builds the new indexes waits for them before it drops the old ones. Version 1.9.3 does not wait. When you upgrade to it, let one instance finish its first start before you start the others.
+
 Both versions can run on one database. The older version builds its own indexes again when it starts, and the next start of the later version drops them. After a permanent return to the older version, drop the indexes whose name ends with `__id` by hand.
 
 ## Documentation
