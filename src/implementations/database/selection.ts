@@ -145,26 +145,15 @@ export class SelectionQuery extends AggregationPipeline {
     return selection;
   }
 
-  private getFilter() {
+  /** The filter of a write: every `$match` of its query, or every row when there is none. */
+  private getFilter(): Document {
     const filters: unknown[] = [];
-    const filterDoc: Document = {};
-    for (let i = 0; i < this.pipeline.length; ++i) {
-      if ("$match" in this.pipeline[i]) {
-        if ("$expr" in this.pipeline[i].$match) {
-          filters.push(this.pipeline[i].$match.$expr);
-        } else {
-          Object.assign(filterDoc, this.pipeline[i].$match);
-        }
+    for (const stage of this.pipeline) {
+      if ("$match" in stage) {
+        filters.push(stage.$match);
       }
     }
-    if (filters.length === 0) {
-      return filterDoc;
-    } else {
-      return {
-        ...filterDoc,
-        $expr: filters.length === 1 ? filters[0] : { $and: filters },
-      };
-    }
+    return filters.length > 0 ? { $and: filters } : {};
   }
 
   private async insert() {
