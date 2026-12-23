@@ -38,6 +38,7 @@ import {
   TypedWriteError,
 } from "./indexes";
 import { FetchFarPage, SortsWithoutId } from "./table-sort";
+import { WriteFilters } from "./table-writes";
 import {
   collectionName,
   type DecodedOperand,
@@ -145,17 +146,6 @@ export class SelectionQuery extends AggregationPipeline {
     return selection;
   }
 
-  /** The filter of a write: every `$match` of its query, or every row when there is none. */
-  private getFilter(): Document {
-    const filters: unknown[] = [];
-    for (const stage of this.pipeline) {
-      if ("$match" in stage) {
-        filters.push(stage.$match);
-      }
-    }
-    return filters.length > 0 ? { $and: filters } : {};
-  }
-
   private async insert() {
     if (this.instance.kind === "cross") {
       throw new Error(
@@ -219,18 +209,20 @@ export class SelectionQuery extends AggregationPipeline {
 
   private async update() {
     const collection = await GetCollection(this.collection);
-    const res = await collection.updateMany(this.getFilter(), [
-      {
-        $replaceWith: {
-          $mergeObjects: [
-            "$$ROOT",
-            this._updateValue,
-            { [INSTANCE_FIELD]: `$${INSTANCE_FIELD}` },
-          ],
-        },
+    const change = {
+      $replaceWith: {
+        $mergeObjects: [
+          "$$ROOT",
+          this._updateValue,
+          { [INSTANCE_FIELD]: `$${INSTANCE_FIELD}` },
+        ],
       },
-    ]);
-    return res.modifiedCount;
+    };
+    let updated = 0;
+    for (const filter of await WriteFilters(collection, this.pipeline)) {
+      updated += (await collection.updateMany(filter, [change])).modifiedCount;
+    }
+    return updated;
   }
 
   private async replace() {
@@ -246,17 +238,21 @@ export class SelectionQuery extends AggregationPipeline {
       ...value,
       [INSTANCE_FIELD]: this.instance.instanceId,
     };
-    const res = await collection.findOneAndReplace(
-      this.getFilter(),
-      replacement,
-    );
-    return res ? 1 : 0;
+    for (const filter of await WriteFilters(collection, this.pipeline)) {
+      if (await collection.findOneAndReplace(filter, replacement)) {
+        return 1;
+      }
+    }
+    return 0;
   }
 
   private async delete() {
     const collection = await GetCollection(this.collection);
-    const res = await collection.deleteMany(this.getFilter());
-    return res.deletedCount;
+    let deleted = 0;
+    for (const filter of await WriteFilters(collection, this.pipeline)) {
+      deleted += (await collection.deleteMany(filter)).deletedCount;
+    }
+    return deleted;
   }
 
   public async run(): Promise<QueryAnswer> {
