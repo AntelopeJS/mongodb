@@ -413,6 +413,10 @@ export class PipelineCore {
     return this.stage_slice({ stage: "slice", args: [stage.args[0], 1] });
   }
 
+  protected rowCount(): Document {
+    return { $count: {} };
+  }
+
   protected stage_count(stage: QueryStage<"count">) {
     this.singleElement = true;
     this.reductionDefault = 0;
@@ -433,10 +437,11 @@ export class PipelineCore {
         },
       );
     } else {
+      const rowCount = this.rowCount();
       this.pipeline.push({
         $group: {
           _id: null,
-          [this.makeWrapped()]: { $count: {} },
+          [this.makeWrapped()]: rowCount,
         },
       });
     }
