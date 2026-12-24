@@ -19,6 +19,7 @@ import {
   tieBreakIndexName,
 } from "./implementations/database/utils";
 import { IsExternal } from "./config";
+import { WithSettlingConnections } from "./settling-connection";
 
 const BOOKKEEPING_INDEX = "schemaId_instanceId";
 const NAMESPACE_EXISTS_CODE = 48;
@@ -51,7 +52,8 @@ export async function Connect(
   options?: MongoClientOptions,
 ) {
   await Disconnect();
-  const mongoClient = await MongoClient.connect(url, options);
+  const clientOptions = WithSettlingConnections(options);
+  const mongoClient = await MongoClient.connect(url, clientOptions);
   connectedClient = mongoClient;
   configuredDatabase = database;
   resolveDatabase(mongoClient.db(database));
@@ -63,7 +65,7 @@ export async function Connect(
   internal.SetClient(mongoClient);
   registeredInternal = internal;
   atomicDatabase = new MongoClient(url, {
-    ...options,
+    ...clientOptions,
     retryWrites: false,
     retryReads: false,
   }).db(database);
