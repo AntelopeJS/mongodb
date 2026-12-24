@@ -17,6 +17,7 @@ import { ExternalTarget, PredicateAfterRows } from "./external-selection";
 import { ExternalStages } from "./external-stages";
 import { RunExternalWrite } from "./external-writes";
 import { UpsertAll } from "./conflict-upsert";
+import { ID_HINT, ScanHint } from "./index-hints";
 import {
   buildInitialPipeline,
   type InstanceContext,
@@ -38,12 +39,18 @@ import {
   TypedWriteError,
 } from "./indexes";
 import { FetchFarPage, SortsWithoutId } from "./table-sort";
-import { ReplaceRows, UpdateWithLookups, WriteFilters } from "./table-writes";
+import {
+  DeleteRows,
+  ReplaceRows,
+  UpdateRows,
+  UpdateWithLookups,
+} from "./table-writes";
 import {
   collectionName,
   type DecodedOperand,
   DecodingContext,
   INSTANCE_FIELD,
+  PRIMARY_KEY,
   StageId,
 } from "./utils";
 
@@ -81,6 +88,8 @@ export class SelectionQuery extends AggregationPipeline {
   private updateLookupFields: string[] = [];
   private _conflictMode?: "update" | "replace";
   private constantGetKey: unknown;
+  /** The index to read the rows through, when MongoDB may pick a slower one. */
+  public hint?: Document;
   private readonly instance: InstanceContext;
   public readonly instanceId: string | typeof CROSS_INSTANCE | undefined;
   /** The stages of a read on an external instance's collection; undefined on an owned instance. */
@@ -220,19 +229,9 @@ export class SelectionQuery extends AggregationPipeline {
         ],
       },
     };
-    if (this.updateLookupFields.length > 0) {
-      return UpdateWithLookups(
-        collection,
-        this.pipeline,
-        change,
-        this.updateLookupFields,
-      );
-    }
-    let updated = 0;
-    for (const filter of await WriteFilters(collection, this.pipeline)) {
-      updated += (await collection.updateMany(filter, [change])).modifiedCount;
-    }
-    return updated;
+    return this.updateLookupFields.length > 0
+      ? UpdateWithLookups(collection, this, change, this.updateLookupFields)
+      : UpdateRows(collection, this, change);
   }
 
   private async replace() {
@@ -245,7 +244,7 @@ export class SelectionQuery extends AggregationPipeline {
     const value = this._newValue;
     assert(!Array.isArray(value), "Replace takes a single document");
     const id: unknown = value._id;
-    return ReplaceRows(collection, this.pipeline, {
+    return ReplaceRows(collection, this, {
       ...value,
       _id: id ?? this.constantGetKey,
       [INSTANCE_FIELD]: this.instance.instanceId,
@@ -253,12 +252,7 @@ export class SelectionQuery extends AggregationPipeline {
   }
 
   private async delete() {
-    const collection = await GetCollection(this.collection);
-    let deleted = 0;
-    for (const filter of await WriteFilters(collection, this.pipeline)) {
-      deleted += (await collection.deleteMany(filter)).deletedCount;
-    }
-    return deleted;
+    return DeleteRows(await GetCollection(this.collection), this);
   }
 
   public async run(): Promise<QueryAnswer> {
@@ -284,6 +278,11 @@ export class SelectionQuery extends AggregationPipeline {
     }
     const result = await this.readRows();
     return this.external ? RenderOutput(result) : result;
+  }
+
+  protected override async readOptions(collection: Collection) {
+    const hint = this.hint ?? (await ScanHint(collection, this, this.instance));
+    return { ...this.options, hint };
   }
 
   protected override cursorValue(row: Document): CursorValue {
@@ -344,8 +343,12 @@ export class SelectionQuery extends AggregationPipeline {
       });
       return;
     }
+    const [field] = index.fields;
+    if (field === PRIMARY_KEY && !this.external && IsConstantValue(rawValue)) {
+      this.hint = ID_HINT;
+    }
     this.pipeline.push({
-      $match: await this.singleFieldKeysFilter(index.fields[0], rawValue),
+      $match: await this.singleFieldKeysFilter(field, rawValue),
     });
   }
 

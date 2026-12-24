@@ -1,10 +1,22 @@
 import type { Collection, Document } from "mongodb";
 
 import type { BsonDocument } from "./external-read";
+import { ID_HINT } from "./index-hints";
 import { PRIMARY_KEY } from "./utils";
 
 /** The `_id`s one write names, few enough to keep its filter under the 16 MB a command holds. */
 const IDS_PER_WRITE = 10_000;
+
+/** The rows a write changes, as the query that selects them. */
+interface SelectedRows {
+  pipeline: Document[];
+  hint?: Document;
+}
+
+interface WriteTarget {
+  filter: Document;
+  hint: Document | undefined;
+}
 
 function MatchesOnStoredRows(pipeline: Document[]) {
   const matches: unknown[] = [];
@@ -20,14 +32,17 @@ function MatchesOnStoredRows(pipeline: Document[]) {
 
 function RowsFromPrimary(
   collection: Collection,
-  pipeline: Document[],
+  { pipeline, hint }: SelectedRows,
   fields: string[] = [],
 ): Promise<BsonDocument[]> {
   const kept = Object.fromEntries(
     [PRIMARY_KEY, ...fields].map((field) => [field, 1]),
   );
   return collection
-    .aggregate([...pipeline, { $project: kept }], { readPreference: "primary" })
+    .aggregate([...pipeline, { $project: kept }], {
+      readPreference: "primary",
+      hint,
+    })
     .toArray();
 }
 
@@ -37,75 +52,98 @@ function StillMatching(rows: BsonDocument[], matches: unknown[]): Document {
 }
 
 /**
- * The filters that, one write each, select the rows `pipeline` answers. A write takes a filter and no
+ * The filters that, one write each, select the rows a query answers. A write takes a filter and no
  * other stage. Behind a slice or a read of another table, the `_id`s are read first, and the filters
  * keep the matches made on stored rows, which a row may no longer pass by then.
  */
-export async function WriteFilters(
+async function WriteTargets(
   collection: Collection,
-  pipeline: Document[],
-): Promise<Document[]> {
-  const { matches, isWholePipeline } = MatchesOnStoredRows(pipeline);
+  selected: SelectedRows,
+): Promise<WriteTarget[]> {
+  const { matches, isWholePipeline } = MatchesOnStoredRows(selected.pipeline);
   if (isWholePipeline) {
-    return [matches.length > 0 ? { $and: matches } : {}];
+    const filter = matches.length > 0 ? { $and: matches } : {};
+    return [{ filter, hint: selected.hint }];
   }
-  const rows = await RowsFromPrimary(collection, pipeline);
-  const filters: Document[] = [];
+  const rows = await RowsFromPrimary(collection, selected);
+  const targets: WriteTarget[] = [];
   for (let start = 0; start < rows.length; start += IDS_PER_WRITE) {
-    filters.push(
-      StillMatching(rows.slice(start, start + IDS_PER_WRITE), matches),
-    );
+    const batch = rows.slice(start, start + IDS_PER_WRITE);
+    targets.push({ filter: StillMatching(batch, matches), hint: ID_HINT });
   }
-  return filters;
+  return targets;
+}
+
+/** Applies `change` to each selected row. Answers how many rows it modified. */
+export async function UpdateRows(
+  collection: Collection,
+  selected: SelectedRows,
+  change: Document,
+): Promise<number> {
+  let updated = 0;
+  for (const { filter, hint } of await WriteTargets(collection, selected)) {
+    const result = await collection.updateMany(filter, [change], { hint });
+    updated += result.modifiedCount;
+  }
+  return updated;
+}
+
+/** Deletes each selected row. Answers how many rows it deleted. */
+export async function DeleteRows(
+  collection: Collection,
+  selected: SelectedRows,
+): Promise<number> {
+  let deleted = 0;
+  for (const { filter, hint } of await WriteTargets(collection, selected)) {
+    deleted += (await collection.deleteMany(filter, { hint })).deletedCount;
+  }
+  return deleted;
 }
 
 /**
- * Replaces each row `pipeline` answers, which keeps its own `_id`. A `replacement` that has an `_id`
+ * Replaces each selected row, which keeps its own `_id`. A `replacement` that has an `_id`
  * replaces that row only, as one MongoDB replacement: the driver retries it, and a change feed reads the
  * document it wrote. Answers how many rows it modified.
  */
 export async function ReplaceRows(
   collection: Collection,
-  pipeline: Document[],
+  selected: SelectedRows,
   replacement: Document,
 ): Promise<number> {
   const { _id: id, ...fields }: { _id?: unknown } = replacement;
   if (id !== undefined) {
-    const [filter] = await WriteFilters(collection, [
-      ...pipeline,
-      { $match: { _id: { $eq: id } } },
-    ]);
-    if (!filter) {
+    const [target] = await WriteTargets(collection, {
+      ...selected,
+      pipeline: [...selected.pipeline, { $match: { _id: { $eq: id } } }],
+    });
+    if (!target) {
       return 0;
     }
+    const { filter, hint } = target;
     const document = { _id: id, ...fields };
-    return (await collection.replaceOne(filter, document)).modifiedCount;
+    const replaced = await collection.replaceOne(filter, document, { hint });
+    return replaced.modifiedCount;
   }
-  const change = {
+  return UpdateRows(collection, selected, {
     $replaceWith: {
       $mergeObjects: [{ _id: "$_id" }, { $literal: fields }],
     },
-  };
-  let replaced = 0;
-  for (const filter of await WriteFilters(collection, pipeline)) {
-    replaced += (await collection.updateMany(filter, [change])).modifiedCount;
-  }
-  return replaced;
+  });
 }
 
 /**
- * Applies `change` to each row `pipeline` answers, with the fields `lookups` its `$lookup`s added to that
+ * Applies `change` to each selected row, with the fields `lookups` its `$lookup`s added to that
  * row. An update cannot look them up, so they are read first and sent along. The update reads the other
  * fields itself. Answers how many rows it modified.
  */
 export async function UpdateWithLookups(
   collection: Collection,
-  pipeline: Document[],
+  selected: SelectedRows,
   change: Document,
   lookups: string[],
 ): Promise<number> {
-  const { matches } = MatchesOnStoredRows(pipeline);
-  const rows = await RowsFromPrimary(collection, pipeline, lookups);
+  const { matches } = MatchesOnStoredRows(selected.pipeline);
+  const rows = await RowsFromPrimary(collection, selected, lookups);
   if (rows.length === 0) {
     return 0;
   }

@@ -85,6 +85,17 @@ export function FindIndex(
   );
 }
 
+/** The fields that the declared indexes of a table hold. */
+export function DeclaredIndexFields(
+  schemaId: string,
+  tableId: string,
+): string[] {
+  const table = ownEntry(existingSchemas.get(schemaId), tableId);
+  return Object.entries(table?.indexes ?? {}).flatMap(
+    ([indexId, { fields }]) => fields ?? [indexId],
+  );
+}
+
 export function GetIndex(
   schemaId: string,
   tableId: string,

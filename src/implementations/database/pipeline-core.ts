@@ -43,6 +43,13 @@ export type QueryAnswer = BsonValue | unknown[];
 /** What a cursor yields for one row: the row's value, or its change event on a change stream. */
 export type CursorValue = BsonValue | ReturnType<typeof ToChangeEvent>;
 
+interface SortStage {
+  $sort: Record<string, number>;
+}
+
+/** The most keys MongoDB takes in one `$sort`; past it, chained orders drop their earliest keys. */
+const MAX_SORT_KEYS = 32;
+
 /** Kills the server cursor `cursor` still names, if any; one the driver killed or exhausted names none. */
 async function KillServerCursor(
   collection: Collection,
@@ -99,6 +106,12 @@ export class PipelineCore {
   public readonly initialFilter: Document[];
   public readonly pipeline: Document[];
 
+  /**
+   * The `$sort` stage of the pipeline whose keys still order its rows. The next `orderBy` replaces it
+   * by one `$sort` that ranks on its own keys first, then breaks ties on these.
+   */
+  protected currentSort?: SortStage;
+
   public constructor(source: PipelineSource) {
     this.schemaId = source.schemaId;
     this.tableName = source.tableName;
@@ -141,11 +154,18 @@ export class PipelineCore {
       : null;
   }
 
+  /** The options of the `aggregate` that reads the pipeline's rows. */
+  protected async readOptions(
+    _collection: Collection,
+  ): Promise<AggregateOptions> {
+    return this.options;
+  }
+
   /** The values of the pipeline's rows, or its one element. */
   protected async readRows(): Promise<BsonValue> {
     const collection = await GetCollection(this.collection);
     const rows = await collection
-      .aggregate(this.pipeline, this.options)
+      .aggregate(this.pipeline, await this.readOptions(collection))
       .toArray();
     const result: BsonValue[] = [];
     for (const element of rows) {
@@ -206,10 +226,11 @@ export class PipelineCore {
     if (this.needsPreImages) {
       await RequirePreImages(collection);
     }
+    const options = await this.readOptions(collection);
     if (this.isClosed) {
       return null;
     }
-    this.cursor = collection.aggregate(this.pipeline, this.options);
+    this.cursor = collection.aggregate(this.pipeline, options);
     return this.firstRow(collection, this.cursor);
   }
 
@@ -344,19 +365,32 @@ export class PipelineCore {
     return !index.fields.includes(PRIMARY_KEY);
   }
 
-  /** Orders the rows on the index, then on `_id`, so every page of one sort reads the same order. */
+  /**
+   * Orders the rows on the index, then on the keys of the earlier `orderBy` calls, then on `_id`, so
+   * every page of one sort reads the same order. A key after `_id` never counts, as no two rows share it.
+   */
   protected stage_orderBy(stage: QueryStage<"orderBy">) {
     assert(!this.isChangeStream, "OrderBy not supported in change streams");
     const index = this.resolveQueriedIndex(stage.options.index);
     const direction = stage.options.direction === "desc" ? -1 : 1;
-    const fields = this.endsSortWithId(index)
-      ? [...index.fields, PRIMARY_KEY]
-      : index.fields;
-    this.pipeline.push({
-      $sort: Object.fromEntries(
-        fields.map((field) => [this.getField(field), direction]),
-      ),
-    });
+    const id = this.getField(PRIMARY_KEY);
+    const keys = new Map(
+      index.fields.map((field) => [this.getField(field), direction]),
+    );
+    const earlier = this.currentSort;
+    if (earlier) {
+      this.pipeline.splice(this.pipeline.indexOf(earlier), 1);
+      for (const [path, order] of Object.entries(earlier.$sort)) {
+        if (keys.size < MAX_SORT_KEYS - 1 && !keys.has(path)) {
+          keys.set(path, order);
+        }
+      }
+    }
+    if (!keys.has(id) && (earlier || this.endsSortWithId(index))) {
+      keys.set(id, earlier?.$sort[id] ?? direction);
+    }
+    this.currentSort = { $sort: Object.fromEntries(keys) };
+    this.pipeline.push(this.currentSort);
     return this;
   }
 

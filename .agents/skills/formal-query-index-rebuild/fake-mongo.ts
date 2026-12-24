@@ -159,8 +159,25 @@ export class FakeDatabase {
     });
   }
 
-  command(command: { collMod: string }): Promise<{ ok: number }> {
-    return this.call(`collMod ${command.collMod}`, () => ({ ok: 1 }));
+  /** Answers `collMod`, and `listIndexes` as a replica set does when no index is being built. */
+  command(command: { collMod: string } | { listIndexes: string }) {
+    if ("collMod" in command) {
+      return this.call(`collMod ${command.collMod}`, () => ({ ok: 1 }));
+    }
+    return this.listIndexes(command.listIndexes).then((firstBatch) => ({
+      cursor: { firstBatch },
+      operationTime: 1,
+    }));
+  }
+
+  private listIndexes(name: string): Promise<IndexDocument[]> {
+    return this.call(`${name} indexes`, () => {
+      const indexes = this.collections.get(name);
+      if (!indexes) {
+        throw serverError(NAMESPACE_NOT_FOUND, `ns ${name} does not exist`);
+      }
+      return indexes.map(indexDocument);
+    });
   }
 
   private read(label: string): Promise<never[]> {
@@ -179,14 +196,7 @@ export class FakeDatabase {
       find: () => ({
         project: () => ({ toArray: () => this.read(`${name} find`) }),
       }),
-      indexes: () =>
-        this.call(`${name} indexes`, () => {
-          const indexes = this.collections.get(name);
-          if (!indexes) {
-            throw serverError(NAMESPACE_NOT_FOUND, `ns ${name} does not exist`);
-          }
-          return indexes.map(indexDocument);
-        }),
+      indexes: () => this.listIndexes(name),
       createIndex: (fields: string[], options: { name: string; unique?: boolean }) => {
         const wanted = {
           name: options.name,
@@ -201,11 +211,18 @@ export class FakeDatabase {
         });
       },
       createIndexes: (
-        specs: { key: Map<string, number>; name: string; unique?: boolean }[],
+        specs: {
+          key: Map<string, number> | Record<string, number>;
+          name: string;
+          unique?: boolean;
+        }[],
       ) => {
         const wanted = specs.map((spec) => ({
           name: spec.name,
-          key: [...spec.key.keys()],
+          key:
+            spec.key instanceof Map
+              ? [...spec.key.keys()]
+              : Object.keys(spec.key),
           unique: spec.unique === true,
         }));
         return this.call(

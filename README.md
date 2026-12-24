@@ -96,11 +96,12 @@ const users = client.db("my-project").collection("users");
 - Each schema table is one collection, `<schemaId>__<table>`, that every instance of the schema shares. Each document stores its instance in `_instance`.
 - `_id` is unique across instances, so use globally unique record identities.
 - Each declared index `<name>` becomes a MongoDB index `<name>__i__id`. Its first field is `_instance` and its last field is `_id`. An index declared with `crossInstance: true` also gets an index `<name>__id` without `_instance`, for `CROSS_INSTANCE` queries. Without it, those queries still work, but they cannot use an index and log a warning once per index.
-- Each table also gets an index `_instance` on that field alone. It serves the queries of one instance that no declared index serves.
+- Each table also gets an index `_instance` on that field alone. It serves the queries of one instance that no declared index serves. When one instance holds every row of the table, a filter or a sort on fields without an index scans the collection instead, which is faster. Each process checks the rows and the indexes of the table for this at most once a minute.
+- A query that starts with `getAll` on `_id` reads its rows through the index on `_id`. So does the write of an `update`, `replace` or `delete` after a `slice`.
 - `orderBy` breaks its ties on `_id`, so the pages of one sort list each row once. The `_id` at the end of each index lets that index serve the sort.
 - `replace` changes every row that the query selects. Each row keeps its `_id` and its `_instance`. When the value has an `_id`, `replace` changes only the selected row that has it. `replace`, like `update`, does not count a row that already holds the value.
 - `update`, `replace`, and `delete` after a `slice`, or after a filter that reads another table, first read the `_id`s of the rows the query answers, then write on them. Two such writes that run at the same time can pick the same row. Each one answers the number of rows it changed.
-- An index declared with `unique: true` becomes a unique index `<name>__i` without `_id`, so a key is unique per instance. A sort on it inside one instance has no ties. The cross-instance index is never unique. A change of the flag rebuilds the index. The creation of a unique index fails while the instance holds duplicates. Schema initialization then logs the error and retries until you remove them.
+- An index declared with `unique: true` becomes a unique index `<name>__i` without `_id`, so a key is unique per instance. A sort on it inside one instance has no ties. The cross-instance index is never unique. A change of the flag rebuilds the index. The creation of a unique index fails while the instance holds duplicates. Schema initialization then logs the error and retries until you remove them. An instance that starts while another one builds a unique index answers no query on the schema until that index is finished. Versions up to 1.9.3 do not wait.
 - When MongoDB refuses a write for a duplicate key (code 11000), on `_id` or on a unique index, the module throws the `DuplicateKeyError` of the interface with the declared index name and fields.
 - Atomic mutations use a second client with `retryWrites` and `retryReads` turned off.
 
@@ -109,6 +110,8 @@ Schema initialization builds the missing indexes, then drops the indexes they re
 ### Upgrade from version 1.9.2 or earlier
 
 Those versions build `<name>__i` and `<name>` without `_id`. The first start of a later version builds the new indexes, then drops the old ones. Each table keeps an index on every declared field during the change. The one exception is an index that becomes `unique: true` in that same start: it is dropped, then built again. Queries on a schema wait until its indexes are built, as on every start.
+
+An instance that starts while another one builds the new indexes waits for them before it drops the old ones. Version 1.9.3 does not wait. When you upgrade to it, let one instance finish its first start before you start the others.
 
 Both versions can run on one database. The older version builds its own indexes again when it starts, and the next start of the later version drops them. After a permanent return to the older version, drop the indexes whose name ends with `__id` by hand.
 

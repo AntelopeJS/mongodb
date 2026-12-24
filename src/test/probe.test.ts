@@ -18,10 +18,12 @@ import {
 } from "./probe-servers";
 
 const run = promisify(execFile);
+const PROBE_MODULE = path.join(__dirname, "..", "probe.js");
 const MONGODB_VERSION = "8.0.8";
 const START_TIMEOUT_MS = 180_000;
 const TIMEOUT_MS = 1000;
 const ABORT_AFTER_MS = 200;
+const EXIT_LIMIT_MS = 10_000;
 const ABORTED = { outcome: "unreachable", message: "The probe was aborted." };
 const ROOT = "root";
 const DATABASE = "shop";
@@ -465,8 +467,29 @@ describe("probing a MongoDB connection", function () {
   ClosingCases();
 
   it("loads and answers in a Node process without the AntelopeJS runtime", async () => {
-    const script = `require(${JSON.stringify(path.join(__dirname, "..", "probe.js"))}).probe({ url: ${JSON.stringify(OpenUrl(DATABASE))}, timeoutMs: ${TIMEOUT_MS}, signal: new AbortController().signal }).then((answer) => process.stdout.write(answer.outcome))`;
+    const script = `require(${JSON.stringify(PROBE_MODULE)}).probe({ url: ${JSON.stringify(OpenUrl(DATABASE))}, timeoutMs: ${TIMEOUT_MS}, signal: new AbortController().signal }).then((answer) => process.stdout.write(answer.outcome))`;
     const { stdout } = await run(process.execPath, ["-e", script]);
     expect(stdout).to.equal("signed-in");
+  });
+
+  it("lets its process exit after an abort when the server has gone quiet, whatever timeoutMs is (fails a client that sends its goodbye again)", async () => {
+    let isQuiet = false;
+    const relay = await StartRelay(
+      Number(PortOf(open)),
+      (chunk, fromClient) => {
+        isQuiet ||= fromClient && chunk.includes("connectionStatus");
+        return isQuiet;
+      },
+    );
+    const url = `${OpenUrl(DATABASE, String(relay.port))}?retryWrites=true`;
+    const script = `const controller = new AbortController(); setTimeout(() => controller.abort(), ${ABORT_AFTER_MS}); require(${JSON.stringify(PROBE_MODULE)}).probe({ url: ${JSON.stringify(url)}, timeoutMs: ${START_TIMEOUT_MS}, signal: controller.signal }).then((answer) => process.stdout.write(answer.message))`;
+    try {
+      const { stdout } = await run(process.execPath, ["-e", script], {
+        timeout: EXIT_LIMIT_MS,
+      });
+      expect(stdout).to.equal(ABORTED.message);
+    } finally {
+      await relay.close();
+    }
   });
 });

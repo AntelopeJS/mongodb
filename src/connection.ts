@@ -1,6 +1,8 @@
 import {
   type Collection,
   type Db,
+  type Document,
+  type IndexDescription,
   MongoClient,
   type MongoClientOptions,
   MongoServerError,
@@ -11,6 +13,8 @@ import {
   collectionName,
   INSTANCE_FIELD,
   instanceIndexName,
+  isDocument,
+  isString,
   PRIMARY_KEY,
   tieBreakIndexName,
 } from "./implementations/database/utils";
@@ -135,7 +139,16 @@ const INSTANCE_INDEX: PhysicalIndex = {
   isUnique: false,
 };
 
-type ExistingIndex = Awaited<ReturnType<Collection["indexes"]>>[number];
+/** What the index sync reads of an index that exists. */
+interface IndexInfo {
+  key: Document;
+  name?: string;
+  unique?: unknown;
+}
+
+interface ListedIndex extends IndexInfo {
+  mayBeBuilding: boolean;
+}
 
 function isServerError(err: unknown, code: number): err is MongoServerError {
   return err instanceof MongoServerError && err.code === code;
@@ -223,7 +236,7 @@ function declaredKey(fields: string[]): string {
 
 async function dropIndexesIfPresent(
   collection: Collection,
-  indexes: ExistingIndex[],
+  indexes: IndexInfo[],
   signal?: AbortSignal,
 ) {
   for (const { name } of indexes) {
@@ -255,20 +268,63 @@ async function createIndexIfAbsent(
   }
 }
 
-function servesWanted(index: ExistingIndex, wanted: PhysicalIndex): boolean {
+function isIndexInfo(value: unknown): value is IndexInfo {
+  return isDocument(value) && isDocument(value.key) && isString(value.name);
+}
+
+function isIndexBuild(value: unknown): value is { spec: IndexInfo } {
+  return isDocument(value) && isIndexInfo(value.spec);
+}
+
+/**
+ * MongoDB lists an index from the start of its build. It tells such an index apart, in a `spec` beside
+ * a `buildUUID`, only on request and only in a replica set. Otherwise every index may be building.
+ */
+async function listIndexes(
+  db: Db,
+  collectionId: string,
+): Promise<ListedIndex[]> {
+  const reply = await db
+    .command({ listIndexes: collectionId, includeBuildUUIDs: true })
+    .catch(() => undefined);
+  const listed: unknown = reply?.cursor.firstBatch;
+  if (!Array.isArray(listed)) {
+    const indexes = await db.collection(collectionId).indexes();
+    return indexes.map((index) => ({ ...index, mayBeBuilding: true }));
+  }
+  const isStandalone = reply?.operationTime === undefined;
+  return [
+    ...listed
+      .filter(isIndexInfo)
+      .map((index) => ({ ...index, mayBeBuilding: isStandalone })),
+    ...listed
+      .filter(isIndexBuild)
+      .map(({ spec }) => ({ ...spec, mayBeBuilding: true })),
+  ];
+}
+
+function servesWanted(index: IndexInfo, wanted: PhysicalIndex): boolean {
   return (
     fieldsKey(Object.keys(index.key)) === fieldsKey(wanted.fields) &&
     (index.unique === true) === wanted.isUnique
   );
 }
 
-function isReplacedBy(index: ExistingIndex, wanted: PhysicalIndex): boolean {
+function isReplacedBy(index: IndexInfo, wanted: PhysicalIndex): boolean {
   return (
     index.name === wanted.name ||
     index.name === wanted.formerName ||
     (declaredKey(Object.keys(index.key)) === declaredKey(wanted.fields) &&
       (index.unique === true) !== wanted.isUnique)
   );
+}
+
+function indexDescription(index: PhysicalIndex): IndexDescription {
+  return {
+    key: new Map(index.fields.map((field) => [field, 1 as const])),
+    name: index.name,
+    unique: index.isUnique,
+  };
 }
 
 /**
@@ -286,13 +342,7 @@ async function createIndexesTogether(
   }
   signal?.throwIfAborted();
   try {
-    await collection.createIndexes(
-      wantedIndexes.map((wanted) => ({
-        key: new Map(wanted.fields.map((field) => [field, 1 as const])),
-        name: wanted.name,
-        unique: wanted.isUnique,
-      })),
-    );
+    await collection.createIndexes(wantedIndexes.map(indexDescription));
   } catch (err) {
     if (!(err instanceof MongoServerError)) throw err;
     for (const wanted of wantedIndexes) {
@@ -303,16 +353,37 @@ async function createIndexesTogether(
 }
 
 /**
+ * Resolves once a finished index serves each wanted one. MongoDB also lists an index that another
+ * instance still builds, and refuses at once the same keys under another name. A request for the
+ * listed index waits for the end of its build, and builds the index when that build failed.
+ */
+async function finishIndexes(
+  collection: Collection,
+  wantedIndexes: PhysicalIndex[],
+) {
+  const current = await collection.indexes();
+  const serving = wantedIndexes.map(
+    (wanted) =>
+      current.find((index) => servesWanted(index, wanted)) ??
+      indexDescription(wanted),
+  );
+  await collection.createIndexes([...new Set(serving)]);
+}
+
+/**
  * Builds the missing indexes before it drops those they replace, so a query of this version or of
  * the one before always finds an index on the declared fields. Only an index that holds the name of
- * a missing one goes first, since MongoDB refuses to build a second index under a name.
+ * a missing one goes first, since MongoDB refuses to build a second index under a name. It ends once
+ * every unique index is finished, whichever instance builds it.
  */
 async function syncIndexes(
-  collection: Collection,
+  db: Db,
+  collectionId: string,
   table: TableDefinition,
   signal?: AbortSignal,
 ) {
-  const existing = await collection.indexes();
+  const collection = db.collection(collectionId);
+  const existing = await listIndexes(db, collectionId);
   signal?.throwIfAborted();
   const wantedIndexes = [
     INSTANCE_INDEX,
@@ -328,7 +399,7 @@ async function syncIndexes(
       wantedIndexes.some((wanted) => isReplacedBy(index, wanted)) &&
       !wantedIndexes.some((wanted) => servesWanted(index, wanted)),
   );
-  const holdsWantedName = (index: ExistingIndex) =>
+  const holdsWantedName = (index: IndexInfo) =>
     missing.some((wanted) => index.name === wanted.name);
   await dropIndexesIfPresent(
     collection,
@@ -336,11 +407,21 @@ async function syncIndexes(
     signal,
   );
   await createIndexesTogether(collection, missing, signal);
-  await dropIndexesIfPresent(
-    collection,
-    replaced.filter((index) => !holdsWantedName(index)),
-    signal,
+  const former = replaced.filter((index) => !holdsWantedName(index));
+  const awaited = wantedIndexes.filter(
+    (wanted) =>
+      former.length > 0 ||
+      (wanted.isUnique &&
+        existing.some(
+          (index) => index.mayBeBuilding && servesWanted(index, wanted),
+        )),
   );
+  if (awaited.length === 0) {
+    return;
+  }
+  signal?.throwIfAborted();
+  await finishIndexes(collection, awaited);
+  await dropIndexesIfPresent(collection, former, signal);
 }
 
 async function initializeTable(
@@ -352,7 +433,7 @@ async function initializeTable(
 ) {
   signal?.throwIfAborted();
   await ensureCollection(db, mongoCollection, existingCollections);
-  await syncIndexes(db.collection(mongoCollection), table, signal);
+  await syncIndexes(db, mongoCollection, table, signal);
 }
 
 export async function InitializeSchema(
