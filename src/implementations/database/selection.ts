@@ -89,8 +89,6 @@ export class SelectionQuery extends AggregationPipeline {
   private updateLookupFields: string[] = [];
   private _conflictMode?: "update" | "replace";
   private constantGetKey: unknown;
-  /** The index to read the rows through, when MongoDB may pick a slower one. */
-  public hint?: Document;
   private readonly instance: InstanceContext;
   public readonly instanceId: string | typeof CROSS_INSTANCE | undefined;
   /** The stages of a read on an external instance's collection; undefined on an owned instance. */
