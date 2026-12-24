@@ -1,5 +1,24 @@
 # Changelog
 
+## v1.9.4
+
+[compare changes](https://github.com/AntelopeJS/mongodb/compare/v1.9.3...v1.9.4)
+
+### 🩹 Fixes
+
+- **database:** A write after a slice changes only the rows of the slice ([#230](https://github.com/AntelopeJS/mongodb/pull/230))
+- **database:** Replace changes every row that the query selects ([#231](https://github.com/AntelopeJS/mongodb/pull/231))
+- Event store: logs and events in an opt-in database ([#233](https://github.com/AntelopeJS/mongodb/pull/233))
+
+### 📖 Documentation
+
+- **changelog:** Upgrade notes of mongodb 1.9.3 ([#228](https://github.com/AntelopeJS/mongodb/pull/228))
+- **changelog:** Say that 1.9.3 changes the order of reads without orderBy ([#232](https://github.com/AntelopeJS/mongodb/pull/232))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v1.9.3
 
 [compare changes](https://github.com/AntelopeJS/mongodb/compare/v1.9.2...v1.9.3)
