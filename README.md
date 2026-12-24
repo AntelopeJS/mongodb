@@ -104,6 +104,9 @@ const users = client.db("my-project").collection("users");
 - An index declared with `unique: true` becomes a unique index `<name>__i` without `_id`, so a key is unique per instance. A sort on it inside one instance has no ties. The cross-instance index is never unique. A change of the flag rebuilds the index. The creation of a unique index fails while the instance holds duplicates. Schema initialization then logs the error and retries until you remove them. An instance that starts while another one builds a unique index answers no query on the schema until that index is finished. Versions up to 1.9.3 do not wait.
 - When MongoDB refuses a write for a duplicate key (code 11000), on `_id` or on a unique index, the module throws the `DuplicateKeyError` of the interface with the declared index name and fields.
 - Atomic mutations use a second client with `retryWrites` and `retryReads` turned off.
+- `instance.batch([q1, q2]).run()` runs its queries in one MongoDB transaction, so all of them apply or none. It needs a replica set or a sharded cluster. A standalone server refuses it before its first query.
+- Two batches that write the same document conflict: one of them is rolled back, then runs again from its first query, for up to two minutes. MongoDB aborts a transaction that runs for more than 60 seconds by default, so keep batches short.
+- An atomic mutation in a batch uses the client of the transaction instead, and a write conflict on it runs the batch again.
 
 Schema initialization builds the missing indexes, then drops the indexes they replace. It drops an index first only when the new one takes its name. It drops an index only in two cases. The index has a name the module gives a declared index in MongoDB (`<name>__i`, or `<name>` for a cross-instance index, with or without `__id`) but other fields or another uniqueness. Or the index has the declared fields of such an index but another uniqueness. Any other index stays, such as an index `<name>` that leads with the declared field instead of `_instance` when the index is not cross-instance. To remove an index that no schema declares, drop it by hand, for example `db.getCollection("<schemaId>__<table>").dropIndex("<name>")`.
 
@@ -126,12 +129,12 @@ Both versions can run on one database. The older version builds its own indexes 
 
 <!-- antelopejs-docs-compat:start -->
 
-| Package                                  | Supported | Tested with |
-| ---------------------------------------- | --------- | ----------- |
-| `@antelopejs/interface-core`             | `~0.5.1`  | `0.5.5`     |
-| `@antelopejs/interface-database`         | `~0.4.7`  | `0.4.7`     |
-| `@antelopejs/interface-database-catalog` | `~0.1.1`  | `0.1.2`     |
-| `@antelopejs/interface-mongodb`          | `~0.0.9`  | `0.0.9`     |
+| Package                                  | Supported                                                   | Tested with                                                 |
+| ---------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------- |
+| `@antelopejs/interface-core`             | `~0.5.1`                                                    | `0.5.5`                                                     |
+| `@antelopejs/interface-database`         | `https://pkg.pr.new/@antelopejs/interface-database@2f9abbb` | `https://pkg.pr.new/@antelopejs/interface-database@2f9abbb` |
+| `@antelopejs/interface-database-catalog` | `~0.1.1`                                                    | `0.1.2`                                                     |
+| `@antelopejs/interface-mongodb`          | `~0.0.9`                                                    | `0.0.9`                                                     |
 
 <!-- antelopejs-docs-compat:end -->
 

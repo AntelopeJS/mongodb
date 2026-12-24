@@ -1,9 +1,11 @@
 import assert from "node:assert";
 
 import { isString, StageId, type QueryStage } from "./utils";
+import { BatchQueries } from "@antelopejs/interface-database/batch";
 import { IsQueryStage } from "@antelopejs/interface-database/common";
 import { SelectionQuery } from "./selection";
 import { RunAtomicMutation } from "./atomic";
+import { RunBatch } from "./batch";
 import type { AggregationPipeline } from "./pipeline";
 import type { CursorValue } from "./pipeline-core";
 import { CreateInstance, DestroyInstance, ListInstances } from "./instances";
@@ -86,6 +88,11 @@ function isIndexWait(stages: QueryStage[]): boolean {
 }
 
 export async function RunQuery(stages: QueryStage[]) {
+  const [schema] = stages;
+  const batch = BatchQueries(stages);
+  if (batch && IsQueryStage(schema, "schema")) {
+    return RunBatch(schema.options.id, batch);
+  }
   if (stages.some((stage) => stage.stage === "atomicMutation")) {
     await schemaInitialized(stages);
     if (IsExternal()) {

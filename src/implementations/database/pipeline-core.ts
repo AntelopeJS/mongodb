@@ -2,6 +2,7 @@ import assert from "node:assert";
 import type {
   AggregateOptions,
   AggregationCursor,
+  ClientSession,
   Collection,
   Document,
 } from "mongodb";
@@ -84,6 +85,9 @@ export class PipelineCore {
   protected options: AggregateOptions = {};
   private isClosed = false;
 
+  /** The session of the transaction this query runs in, or undefined when it runs on its own. */
+  public session?: ClientSession;
+
   /**
    * This query will only return one document, ignore the other
    */
@@ -158,7 +162,7 @@ export class PipelineCore {
   protected async readOptions(
     _collection: Collection,
   ): Promise<AggregateOptions> {
-    return this.options;
+    return { ...this.options, session: this.session };
   }
 
   /** The values of the pipeline's rows, or its one element. */
