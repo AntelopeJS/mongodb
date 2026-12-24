@@ -67,6 +67,9 @@ posixDescribe("probing a socket file named as a host", function () {
 
   after(async function () {
     this.timeout(START_TIMEOUT_MS);
+    if (!server) {
+      return;
+    }
     await Promise.all(closers.map((close) => close()));
     await chmod(at("locked"), UNLOCKED);
     await rm(directory, { recursive: true, force: true });
