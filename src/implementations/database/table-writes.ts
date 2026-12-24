@@ -1,4 +1,4 @@
-import type { Collection, Document } from "mongodb";
+import type { ClientSession, Collection, Document } from "mongodb";
 
 import type { BsonDocument } from "./external-read";
 import { ID_HINT } from "./index-hints";
@@ -11,6 +11,7 @@ const IDS_PER_WRITE = 10_000;
 interface SelectedRows {
   pipeline: Document[];
   hint?: Document;
+  session?: ClientSession;
 }
 
 interface WriteTarget {
@@ -32,7 +33,7 @@ function MatchesOnStoredRows(pipeline: Document[]) {
 
 function RowsFromPrimary(
   collection: Collection,
-  { pipeline, hint }: SelectedRows,
+  { pipeline, hint, session }: SelectedRows,
   fields: string[] = [],
 ): Promise<BsonDocument[]> {
   const kept = Object.fromEntries(
@@ -42,6 +43,7 @@ function RowsFromPrimary(
     .aggregate([...pipeline, { $project: kept }], {
       readPreference: "primary",
       hint,
+      session,
     })
     .toArray();
 }
@@ -80,9 +82,13 @@ export async function UpdateRows(
   selected: SelectedRows,
   change: Document,
 ): Promise<number> {
+  const { session } = selected;
   let updated = 0;
   for (const { filter, hint } of await WriteTargets(collection, selected)) {
-    const result = await collection.updateMany(filter, [change], { hint });
+    const result = await collection.updateMany(filter, [change], {
+      hint,
+      session,
+    });
     updated += result.modifiedCount;
   }
   return updated;
@@ -93,9 +99,11 @@ export async function DeleteRows(
   collection: Collection,
   selected: SelectedRows,
 ): Promise<number> {
+  const { session } = selected;
   let deleted = 0;
   for (const { filter, hint } of await WriteTargets(collection, selected)) {
-    deleted += (await collection.deleteMany(filter, { hint })).deletedCount;
+    const result = await collection.deleteMany(filter, { hint, session });
+    deleted += result.deletedCount;
   }
   return deleted;
 }
@@ -121,7 +129,10 @@ export async function ReplaceRows(
     }
     const { filter, hint } = target;
     const document = { _id: id, ...fields };
-    const replaced = await collection.replaceOne(filter, document, { hint });
+    const replaced = await collection.replaceOne(filter, document, {
+      hint,
+      session: selected.session,
+    });
     return replaced.modifiedCount;
   }
   return UpdateRows(collection, selected, {
@@ -162,6 +173,7 @@ export async function UpdateWithLookups(
         ],
       },
     })),
+    { session: selected.session },
   );
   return modifiedCount;
 }

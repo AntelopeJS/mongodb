@@ -19,6 +19,13 @@ export function ExternalAtomicRefusal(table: string | undefined): Error {
   );
 }
 
+/** Refuses a batch, whose transaction the guard of an external write does not run in. */
+export function ExternalBatchRefusal(table: string | undefined): Error {
+  return new Error(
+    `A batch is not supported on collection ${table}, an external collection: run its queries one by one`,
+  );
+}
+
 /**
  * Refuses a `get` or `getAll` inside a `map` over an array: that path matches the raw documents of
  * the other collection, which an external read never answers.

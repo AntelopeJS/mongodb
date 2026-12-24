@@ -167,7 +167,9 @@ export class SelectionQuery extends AggregationPipeline {
     const documents = this.prepareInsertDocuments();
     const conflictMode = this._conflictMode;
     if (!conflictMode) {
-      const res = await collection.insertMany(documents);
+      const res = await collection.insertMany(documents, {
+        session: this.session,
+      });
       return Object.values(res.insertedIds);
     }
     return this.insertWithConflict(collection, documents, conflictMode);
@@ -210,7 +212,7 @@ export class SelectionQuery extends AggregationPipeline {
       }),
     };
     const operations = documents.map(CONFLICT_OPERATIONS[conflictMode]);
-    await UpsertAll(collection, operations);
+    await UpsertAll(collection, operations, this.session);
     const ids: unknown[] = [];
     for (const doc of documents) {
       ids.push(doc._id);
@@ -282,7 +284,7 @@ export class SelectionQuery extends AggregationPipeline {
 
   protected override async readOptions(collection: Collection) {
     const hint = this.hint ?? (await ScanHint(collection, this, this.instance));
-    return { ...this.options, hint };
+    return { ...(await super.readOptions(collection)), hint };
   }
 
   protected override cursorValue(row: Document): CursorValue {
