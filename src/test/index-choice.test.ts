@@ -28,6 +28,7 @@ interface Tables {
   lone: Reading;
   joined: Reading;
   shared: Reading;
+  bare: Reading;
   tuned: Reading;
   clock: Moment;
   mixed: Moment;
@@ -35,6 +36,8 @@ interface Tables {
 
 interface Work {
   commands: number;
+  /** The reads that ran several indexes to pick one. */
+  trials: number;
   keys: number;
   documents: number;
 }
@@ -66,6 +69,7 @@ const schema = new Schema<Tables>(SCHEMA_ID, {
   lone: table,
   joined: table,
   shared: table,
+  bare: table,
   tuned: table,
   clock: { fields: {}, indexes: { at: {} } },
   mixed: { fields: {}, indexes: { at: {} } },
@@ -116,8 +120,11 @@ async function profile<Answer>(
   await db.command({ profile: 0 });
   const ns = `${db.databaseName}.${collectionName(SCHEMA_ID, name)}`;
   const commands = await log.find({ ns }).toArray();
-  const work = { commands: commands.length, keys: 0, documents: 0 };
+  const work = { commands: commands.length, trials: 0, keys: 0, documents: 0 };
   for (const command of commands) {
+    const isTrial =
+      "aggregate" in command.command && command.fromMultiPlanner === true;
+    work.trials += isTrial ? 1 : 0;
     work.keys += Number(command.keysExamined ?? 0);
     work.documents += Number(command.docsExamined ?? 0);
   }
@@ -229,6 +236,8 @@ describe("index choice of a search on a field that no index holds", () => {
     await Readings("joined").insert(own).run();
     await Readings("shared").insert(own).run();
     await Readings("shared", GUEST).insert(guests).run();
+    await Readings("bare").insert(own).run();
+    await Readings("bare", GUEST).insert(guests).run();
   });
 
   it("scans a table that one instance fills", async () => {
@@ -256,6 +265,43 @@ describe("index choice of a search on a field that no index holds", () => {
 
     expect(ids(answer)).to.have.members(idsWithNote(guests));
     expect(work.documents).to.equal(GUEST_READINGS);
+  });
+
+  it("tries no index in a table that several share", async () => {
+    const search = await profile("shared", withNote(Readings("shared")));
+    const sort = await profile(
+      "shared",
+      Readings("shared").orderBy("level").slice(0, PAGE),
+    );
+
+    expect(ids(search.answer)).to.have.members(idsWithNote(own));
+    expect(sort.answer.map((row) => row.level)).to.deep.equal(
+      Array.from({ length: PAGE }, (_, level) => level),
+    );
+    expect(search.work).to.include({ trials: 0, documents: READINGS });
+    expect(sort.work).to.include({ trials: 0, documents: READINGS });
+  });
+
+  it("answers after someone drops the index of the instances", async () => {
+    const collection = await GetCollection(collectionName(SCHEMA_ID, "bare"));
+    const search = () => withNote(Readings("bare", GUEST));
+    const before = await search().run();
+    await collection.dropIndex(INSTANCE_FIELD);
+    const after = await search().run();
+    await collection.createIndex(
+      { [INSTANCE_FIELD]: 1 },
+      { name: INSTANCE_FIELD },
+    );
+    await search().run();
+    await collection.dropIndex(INSTANCE_FIELD);
+    const rowByRow: Reading[] = [];
+    for await (const row of search()) {
+      rowByRow.push(row);
+    }
+
+    for (const rows of [before, after, rowByRow]) {
+      expect(ids(rows)).to.have.members(idsWithNote(guests));
+    }
   });
 
   it("answers the rows of its instance after another one joins the table", async () => {
