@@ -23,6 +23,7 @@ interface Moment {
 
 interface Tables {
   events: Reading;
+  archive: Reading;
   indexed: Reading;
   lone: Reading;
   joined: Reading;
@@ -57,6 +58,10 @@ const EXTRA_KEYS = 5;
 const table = { fields: {}, indexes: { at: {}, sensor: {} } };
 const schema = new Schema<Tables>(SCHEMA_ID, {
   events: table,
+  archive: {
+    fields: {},
+    indexes: { at: { crossInstance: true }, sensor: {} },
+  },
   indexed: table,
   lone: table,
   joined: table,
@@ -165,6 +170,52 @@ describe("index choice of a list of ids that come first in every index", () => {
 
     expect(answer).to.equal(OLDEST);
     expect(work.keys).to.be.at.most(2 * (OLDEST + EXTRA_KEYS));
+  });
+});
+
+describe("index choice of a list of ids nested in another query", () => {
+  const archive = (instance?: string) => Readings("archive", instance);
+
+  before(async () => {
+    await archive().insert(own).run();
+    await archive(GUEST).insert(guests).run();
+  });
+
+  it("reads only the keys of the list in a union, sorted or not", async () => {
+    const oldest = archive().getAll(oldestIds);
+    for (const list of [oldest, oldest.orderBy("at")]) {
+      const { answer, work } = await profile(
+        "archive",
+        archive(GUEST).union(list),
+      );
+
+      expect(ids(answer)).to.deep.equal([...ids(guests), ...oldestIds]);
+      expect(work.keys).to.be.at.most(GUEST_READINGS + OLDEST + EXTRA_KEYS);
+    }
+  });
+
+  it("reads only the keys of the list in a subquery", async () => {
+    const list = archive().getAll(oldestIds);
+    const { answer, work } = await profile(
+      "archive",
+      archive(GUEST)
+        .getAll([guests[0]._id])
+        .map(() => ({ listed: list.count() })),
+    );
+
+    expect(answer).to.deep.equal([{ listed: OLDEST }]);
+    expect(work.keys).to.be.at.most(OLDEST + EXTRA_KEYS);
+  });
+
+  it("answers no row of another instance, and none for an empty list", async () => {
+    const both = [oldestIds[0], guests[0]._id];
+    const fromOwn = archive(GUEST).getAll([]).union(archive().getAll(both));
+    const fromGuest = archive().getAll([]).union(archive(GUEST).getAll(both));
+    const none = archive(GUEST).getAll([]).union(archive().getAll([]));
+
+    expect(ids(await fromOwn.run())).to.deep.equal([oldestIds[0]]);
+    expect(ids(await fromGuest.run())).to.deep.equal([guests[0]._id]);
+    expect(await none.run()).to.deep.equal([]);
   });
 });
 
