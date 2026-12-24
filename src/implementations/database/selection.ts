@@ -18,7 +18,7 @@ import { ExternalStages } from "./external-stages";
 import { RunExternalWrite } from "./external-writes";
 import { UpsertAll } from "./conflict-upsert";
 import { CountOnKeys, RangeBounds } from "./index-bounds";
-import { ID_HINT, ScanHint } from "./index-hints";
+import { ID_HINT, SearchHint } from "./index-hints";
 import {
   buildInitialPipeline,
   type InstanceContext,
@@ -280,7 +280,8 @@ export class SelectionQuery extends AggregationPipeline {
   }
 
   protected override async readOptions(collection: Collection) {
-    const hint = this.hint ?? (await ScanHint(collection, this, this.instance));
+    const hint =
+      this.hint ?? (await SearchHint(collection, this, this.instance));
     return { ...this.options, hint };
   }
 

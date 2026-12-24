@@ -1,9 +1,10 @@
 import assert from "node:assert";
-import type {
-  AggregateOptions,
-  AggregationCursor,
-  Collection,
-  Document,
+import {
+  type AggregateOptions,
+  type AggregationCursor,
+  type Collection,
+  type Document,
+  MongoServerError,
 } from "mongodb";
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
@@ -14,6 +15,7 @@ import {
 } from "./indexes";
 import { GetCollection } from "../../connection";
 import { ToChangeEvent } from "./change-event";
+import { ForgetRefusedHint } from "./index-hints";
 import { RequirePreImages } from "./instance-scope";
 import type { BsonDocument, BsonValue } from "./external-read";
 import { type DecodingContext, PRIMARY_KEY } from "./utils";
@@ -161,12 +163,28 @@ export class PipelineCore {
     return this.options;
   }
 
+  private async readWithOptions<Answer>(
+    collection: Collection,
+    read: (options: AggregateOptions) => Promise<Answer>,
+  ): Promise<Answer> {
+    const options = await this.readOptions(collection);
+    return read(options).catch((error: unknown) => {
+      if (
+        error instanceof MongoServerError &&
+        ForgetRefusedHint(collection, options.hint, error)
+      ) {
+        return read({ ...options, hint: undefined });
+      }
+      throw error;
+    });
+  }
+
   /** The values of the pipeline's rows, or its one element. */
   protected async readRows(): Promise<BsonValue> {
     const collection = await GetCollection(this.collection);
-    const rows = await collection
-      .aggregate(this.pipeline, await this.readOptions(collection))
-      .toArray();
+    const rows = await this.readWithOptions(collection, (options) =>
+      collection.aggregate(this.pipeline, options).toArray(),
+    );
     const result: BsonValue[] = [];
     for (const element of rows) {
       result.push(this.rowValue(element));
@@ -226,12 +244,13 @@ export class PipelineCore {
     if (this.needsPreImages) {
       await RequirePreImages(collection);
     }
-    const options = await this.readOptions(collection);
-    if (this.isClosed) {
-      return null;
-    }
-    this.cursor = collection.aggregate(this.pipeline, options);
-    return this.firstRow(collection, this.cursor);
+    return this.readWithOptions(collection, async (options) => {
+      if (this.isClosed) {
+        return null;
+      }
+      this.cursor = collection.aggregate(this.pipeline, options);
+      return this.firstRow(collection, this.cursor);
+    });
   }
 
   /**

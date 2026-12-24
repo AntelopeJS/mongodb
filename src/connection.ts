@@ -133,7 +133,7 @@ interface PhysicalIndex {
   isUnique: boolean;
 }
 
-const INSTANCE_INDEX: PhysicalIndex = {
+export const INSTANCE_INDEX: PhysicalIndex = {
   name: "_instance",
   fields: [INSTANCE_FIELD],
   isUnique: false,

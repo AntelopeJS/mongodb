@@ -1,5 +1,6 @@
-import type { Collection, Document } from "mongodb";
+import type { Collection, Document, Hint, MongoServerError } from "mongodb";
 
+import { INSTANCE_INDEX } from "../../connection";
 import { Holds } from "./group-rows";
 import type { InstanceContext } from "./instance-scope";
 import { DeclaredIndexFields } from "./schema";
@@ -43,6 +44,8 @@ export function NestedStages({
 /** Reads the collection as it is stored, through no index. */
 const SCAN_HINT = { $natural: 1 };
 
+const BAD_VALUE_CODE = 2;
+
 /** How long the result of `LookAtTable` serves. An old one can slow a query, never change its rows. */
 const LOOK_LIFETIME_MS = 60_000;
 
@@ -64,6 +67,7 @@ interface NestedQuery {
 interface TableLook {
   /** The instance that holds every row of the table, or undefined when several share it. */
   onlyInstance: string | null | undefined;
+  hasInstanceIndex: boolean;
   indexedFields: string[];
   expiresAt: number;
 }
@@ -87,11 +91,28 @@ async function LookAtTable(
   ]);
   const look = {
     onlyInstance: otherRow ? undefined : instanceId,
+    hasInstanceIndex: indexes.some(({ name }) => name === INSTANCE_INDEX.name),
     indexedFields: indexes.flatMap(({ key }) => Object.keys(key)),
     expiresAt: performance.now() + LOOK_LIFETIME_MS,
   };
   looks.set(collection.namespace, look);
   return look;
+}
+
+/**
+ * Whether MongoDB refused a read for its hint, as it does when the index is gone or still being built.
+ * The next query then looks at the table again.
+ */
+export function ForgetRefusedHint(
+  collection: Collection,
+  hint: Hint | undefined,
+  error: MongoServerError,
+): boolean {
+  const isRefusal = hint !== undefined && error.code === BAD_VALUE_CODE;
+  if (isRefusal) {
+    looks.delete(collection.namespace);
+  }
+  return isRefusal;
 }
 
 function operandKeys(stage: Document, operator: "$match" | "$sort"): string[] {
@@ -131,13 +152,14 @@ function MayUseIndexOn(fields: string[], stages: Document[]): boolean {
 /**
  * The hint of a query that filters or sorts the rows of `instance` on fields that no index holds. It
  * reads every row of the instance. When they are all the rows of the table, a scan reads them faster than
- * an index on the instance. Undefined leaves the choice to MongoDB.
+ * an index. Else the index on the instance alone reads them, and MongoDB does not first try each index
+ * that starts with the instance. Undefined leaves the choice to MongoDB.
  */
-export async function ScanHint(
+export async function SearchHint(
   collection: Collection,
   { schemaId, tableName, pipeline: [, ...stages] }: TableQuery,
   instance: InstanceContext,
-): Promise<Document | undefined> {
+): Promise<Hint | undefined> {
   const declaredFields = [
     PRIMARY_KEY,
     ...DeclaredIndexFields(schemaId, tableName),
@@ -151,8 +173,11 @@ export async function ScanHint(
   }
   const { instanceId } = instance;
   const look = await LookAtTable(collection, instanceId).catch(() => undefined);
-  const isScan =
-    look?.onlyInstance === instanceId &&
-    !MayUseIndexOn(look.indexedFields, stages);
-  return isScan ? SCAN_HINT : undefined;
+  if (!look || MayUseIndexOn(look.indexedFields, stages)) {
+    return undefined;
+  }
+  if (look.onlyInstance === instanceId) {
+    return SCAN_HINT;
+  }
+  return look.hasInstanceIndex ? INSTANCE_INDEX.name : undefined;
 }
