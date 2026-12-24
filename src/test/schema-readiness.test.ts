@@ -6,6 +6,7 @@ import { Logging } from "@antelopejs/interface-core/logging";
 import { IsDuplicateKeyError } from "@antelopejs/interface-database";
 import { GetClient } from "@antelopejs/interface-mongodb";
 import {
+  CROSS_INSTANCE,
   Schema,
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
@@ -86,6 +87,25 @@ function refusals(outcomes: PromiseSettledResult<unknown>[]): unknown[] {
   return reasons;
 }
 
+const indexWaits = {
+  schema: (schema: Accounts) => schema.waitForIndexes(),
+  "default instance": (schema: Accounts) => schema.instance().waitForIndexes(),
+  "named instance": (schema: Accounts) =>
+    schema.instance("acme").waitForIndexes(),
+  "cross instance": (schema: Accounts) =>
+    schema.instance(CROSS_INSTANCE).waitForIndexes(),
+};
+
+async function uniqueKeys(schema: Accounts): Promise<string[][]> {
+  const collection = await connection.GetCollection(
+    collectionName(schema.id, TABLE),
+  );
+  const indexes = await collection.indexes();
+  return indexes
+    .filter((index) => index.unique === true)
+    .map((index) => Object.keys(index.key));
+}
+
 async function expectOneRow(schema: Schema<AccountTables>, email: string) {
   const refused = refusals(await race(schema, email));
   expect(await accountsWith(schema, email)).to.equal(1);
@@ -123,14 +143,9 @@ const crossSchemaReads = {
       .map(() => other.instance().table(TABLE).get("missing")),
 };
 
-describe("schema readiness", () => {
+/** Registers schemas under fresh ids, and drops them after each test. */
+function useFreshSchemas(): () => Accounts {
   let schemaIds: string[] = [];
-
-  function freshSchema(): Schema<AccountTables> {
-    const schemaId = `schema-readiness-${randomUUID()}`;
-    schemaIds.push(schemaId);
-    return new Schema<AccountTables>(schemaId, definition);
-  }
 
   beforeEach(() => {
     sinon.stub(Logging, "Warn");
@@ -148,6 +163,16 @@ describe("schema readiness", () => {
     }
     schemaIds = [];
   });
+
+  return () => {
+    const schemaId = `schema-readiness-${randomUUID()}`;
+    schemaIds.push(schemaId);
+    return new Schema<AccountTables>(schemaId, definition);
+  };
+}
+
+describe("schema readiness", () => {
+  const freshSchema = useFreshSchemas();
 
   it("creates one row when inserts on a fresh unique key race a slow index build", async () => {
     stubIndexBuilds(delayedBuild);
@@ -246,6 +271,50 @@ describe("schema readiness", () => {
       expect(isBuilt, form).to.equal(true);
       build.restore();
     }
+  });
+});
+
+describe("schema readiness asked for by waitForIndexes", () => {
+  const freshSchema = useFreshSchemas();
+
+  it("answers waitForIndexes, for the schema and for an instance, only once the declared indexes exist", async function () {
+    this.timeout(SLOW_TEST_TIMEOUT_MS);
+    stubIndexBuilds(delayedBuild);
+    for (const [form, wait] of Object.entries(indexWaits)) {
+      const schema = freshSchema();
+      await wait(schema).run();
+      expect(await uniqueKeys(schema), form).to.deep.include([
+        "_instance",
+        "email",
+      ]);
+    }
+  });
+
+  it("rejects waitForIndexes, naming the cause, while the index build has failed, then resolves it once a retry succeeds", async function () {
+    this.timeout(SLOW_TEST_TIMEOUT_MS);
+    let attempts = 0;
+    stubIndexBuilds(async (schemaId, schema, signal) => {
+      attempts++;
+      await delay(INDEX_BUILD_DELAY_MS);
+      if (attempts === 1) throw new Error("index build lost the connection");
+      return realBuild(schemaId, schema, signal);
+    });
+    const schema = freshSchema();
+    const waits = () =>
+      Promise.allSettled(
+        Object.values(indexWaits).map((wait) => wait(schema).run()),
+      );
+
+    const refused = refusals(await waits());
+
+    expect(refused).to.have.length(Object.keys(indexWaits).length);
+    for (const error of refused.map(String)) {
+      expect(error).to.include(`Schema "${schema.id}"`);
+      expect(error).to.include("index build lost the connection");
+    }
+    await untilServed(schema);
+    expect(refusals(await waits())).to.deep.equal([]);
+    expect(attempts).to.equal(2);
   });
 });
 
