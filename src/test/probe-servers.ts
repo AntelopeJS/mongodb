@@ -6,6 +6,12 @@ import { isDocument, isString } from "../implementations/database/utils";
 
 const SETTLE_POLL_MS = 20;
 
+/**
+ * How long a test server has to start, in place of the 10 s default of mongodb-memory-server.
+ * Shorter than the hooks that start one, so a server that never starts fails with its own message.
+ */
+export const LAUNCH_TIMEOUT_MS = 120_000;
+
 /** How long a test lets the sockets settle before it counts those still open. */
 export const CLOSE_SETTLE_MS = 1000;
 

@@ -11,6 +11,7 @@ import { probe } from "../probe";
 import {
   CLOSE_SETTLE_MS,
   ClosedPort,
+  LAUNCH_TIMEOUT_MS,
   SecretOf,
   StartRelay,
   type Stall,
@@ -136,11 +137,11 @@ async function StartServers() {
         customRootName: ROOT,
         customRootPwd: SecretOf(ROOT),
       },
-      instance: { args: TEST_COMMANDS },
+      instance: { args: TEST_COMMANDS, launchTimeout: LAUNCH_TIMEOUT_MS },
       binary: { version: MONGODB_VERSION },
     }),
     MongoMemoryServer.create({
-      instance: { args: TEST_COMMANDS },
+      instance: { args: TEST_COMMANDS, launchTimeout: LAUNCH_TIMEOUT_MS },
       binary: { version: MONGODB_VERSION },
     }),
   ]);
