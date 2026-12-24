@@ -4,6 +4,15 @@
 
 [compare changes](https://github.com/AntelopeJS/mongodb/compare/v1.9.3...v1.9.4)
 
+### Upgrade notes
+
+- **Start one process of your application alone, and let its first start finish before you start the others.** Coming from 1.9.2 or earlier, the first start also rebuilds the indexes, as the upgrade notes of 1.9.3 describe. A second process on 1.9.4 now waits for the indexes that another one builds ([#229](https://github.com/AntelopeJS/mongodb/pull/229), [#236](https://github.com/AntelopeJS/mongodb/pull/236)). A process on 1.9.3 or earlier does not wait.
+- **Behavior change:** `replace` changes every row that the query selects, and answers the number of rows it changed ([#231](https://github.com/AntelopeJS/mongodb/pull/231)). Up to 1.9.3, it changed one row and answered 1. A row that already holds the value counts for 0. Replacing several rows with one value that holds a unique key fails after the first row.
+- **Behavior change:** a write after a `slice` changes only the rows of the slice ([#230](https://github.com/AntelopeJS/mongodb/pull/230)). Up to 1.9.3, `orderBy("n").slice(0, 1).delete()` deleted every row of the table.
+- **Behavior change:** `slice(n, 0)` answers no row, on a read too ([#230](https://github.com/AntelopeJS/mongodb/pull/230)). It answered every row after `n`. A query that passes 0 to mean "no limit" must leave the count out.
+- **Behavior change:** chained `orderBy` calls compose, as they do on `@antelopejs/postgres`: the last one decides, and the earlier ones break its ties ([#222](https://github.com/AntelopeJS/mongodb/pull/222)). Such a query now fails when one row holds arrays in two of the chained fields. When no index covers the merged keys, MongoDB sorts the rows in memory.
+- **Behavior change:** a read without `orderBy` can answer its rows in another order ([#238](https://github.com/AntelopeJS/mongodb/pull/238)). `getAll` with a list of ids follows `_id`, and a search follows the order in which MongoDB stores the rows. To get an order that you depend on, add an `orderBy`.
+
 ### 🩹 Fixes
 
 - **database:** A write after a slice changes only the rows of the slice ([#230](https://github.com/AntelopeJS/mongodb/pull/230))
