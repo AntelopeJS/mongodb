@@ -69,7 +69,7 @@ The schema id is a label. The module always reads the collections from the confi
 
 ## What registration does
 
-Registration reads, once per declared table, and writes nothing. It reads the listing entry and the validator of the collection, its indexes, the two ends of its `_id` index, and the native types of a `$sample` of 1000 documents. A failure here fails the registration of the schema, so every query on that schema fails with the same message. Registration fails on these declarations:
+Registration reads, once per declared table, and writes nothing. It reads the listing entry and the validator of the collection, its indexes, the two ends of its `_id` index, and the native types of a `$sample` of 1000 documents. A failure here fails the registration of the schema, so every query on that schema fails with the same message. Registration fails on these declarations: Since an external instance builds no index, `waitForIndexes()` resolves once registration ends, and rejects when it fails.
 
 - A declared collection that the database does not have, or that the connected account cannot read.
 - `_id` declared on a collection whose documents have no usable `_id` (see [`_id`](#_id)).

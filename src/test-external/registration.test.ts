@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { Document, MongoClient } from "mongodb";
 import { Logging } from "@antelopejs/interface-core/logging";
 import {
+  CROSS_INSTANCE,
   Schema,
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
@@ -201,5 +202,27 @@ describe("registration of an external schema", () => {
     expect(entries.length).to.be.greaterThan(0);
     expect(offending).to.deep.equal([]);
     expect(await Structure(admin)).to.deep.equal(before);
+  });
+});
+
+describe("waitForIndexes on an external schema", () => {
+  after(() => {
+    registered.forEach((schemaId) => Schemas.unregister(schemaId));
+  });
+
+  it("resolves for the schema and for an instance, since it builds no index", async () => {
+    const schema = Register({
+      orders: {
+        fields: { note: "string" },
+        indexes: { note: { fields: ["note"] } },
+      },
+    });
+    for (const wait of [
+      schema.waitForIndexes(),
+      schema.instance("acme").waitForIndexes(),
+      schema.instance(CROSS_INSTANCE).waitForIndexes(),
+    ]) {
+      expect(await wait.run()).to.equal(undefined);
+    }
   });
 });

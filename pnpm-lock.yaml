@@ -12,8 +12,8 @@ importers:
         specifier: ~0.5.1
         version: 0.5.5
       '@antelopejs/interface-database':
-        specifier: ~0.4.6
-        version: 0.4.6(@antelopejs/interface-core@0.5.5)
+        specifier: ~0.4.7
+        version: 0.4.7(@antelopejs/interface-core@0.5.5)
       '@antelopejs/interface-database-catalog':
         specifier: ~0.1.1
         version: 0.1.2(@antelopejs/interface-core@0.5.5)
@@ -124,8 +124,8 @@ packages:
     peerDependencies:
       '@antelopejs/interface-core': ~0.5.0
 
-  '@antelopejs/interface-database@0.4.6':
-    resolution: {integrity: sha512-FC/EyXHpVl9Q9cZUaP9eNjtPULLcDU7LiSmQmLv8LeRMJO4ZBJYSkNoFetV8zyZgbiqZq3BqcA3xqTcCKTYoIA==}
+  '@antelopejs/interface-database@0.4.7':
+    resolution: {integrity: sha512-8iZvgoxDFxnogBk4UvriLQ3VtT59cQwNEqUbr7JxircNYfAPsGq8Fy94x5YSmYiBJO2Tsr5fsX0QvDiwswxwBA==}
     peerDependencies:
       '@antelopejs/interface-core': ~0.5.1
 
@@ -2781,7 +2781,7 @@ snapshots:
     dependencies:
       '@antelopejs/interface-core': 0.5.5
 
-  '@antelopejs/interface-database@0.4.6(@antelopejs/interface-core@0.5.5)':
+  '@antelopejs/interface-database@0.4.7(@antelopejs/interface-core@0.5.5)':
     dependencies:
       '@antelopejs/interface-core': 0.5.5
 

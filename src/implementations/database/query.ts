@@ -70,6 +70,21 @@ async function schemaInitialized(stages: QueryStage[]): Promise<void> {
   }
 }
 
+/**
+ * Tells whether the stages are a wait for the indexes of a schema, or of one of
+ * its instances. All instances share the collections, so both wait for the whole
+ * schema.
+ */
+function isIndexWait(stages: QueryStage[]): boolean {
+  const [schema, ...rest] = stages;
+  const wait = rest.at(-1);
+  return (
+    schema?.stage === "schema" &&
+    wait?.stage === "waitForIndexes" &&
+    (rest.length === 1 || (rest.length === 2 && rest[0]?.stage === "instance"))
+  );
+}
+
 export async function RunQuery(stages: QueryStage[]) {
   if (stages.some((stage) => stage.stage === "atomicMutation")) {
     await schemaInitialized(stages);
@@ -80,6 +95,10 @@ export async function RunQuery(stages: QueryStage[]) {
       );
     }
     return RunAtomicMutation(stages);
+  }
+  if (isIndexWait(stages)) {
+    await schemaInitialized(stages);
+    return;
   }
   const lifecycle = tryHandleLifecycle(stages);
   if (lifecycle) {
