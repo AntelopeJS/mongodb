@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.9.5
+
+[compare changes](https://github.com/AntelopeJS/mongodb/compare/v1.9.4...v1.9.5)
+
+### 🚀 Enhancements
+
+- **database:** Answer waitForIndexes once the schema's indexes are built ([#243](https://github.com/AntelopeJS/mongodb/pull/243))
+
+### 📖 Documentation
+
+- **changelog:** Upgrade notes of mongodb 1.9.4 ([#239](https://github.com/AntelopeJS/mongodb/pull/239))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v1.9.4
 
 [compare changes](https://github.com/AntelopeJS/mongodb/compare/v1.9.3...v1.9.4)
