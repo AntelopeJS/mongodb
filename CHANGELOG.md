@@ -1,5 +1,29 @@
 # Changelog
 
+## v1.10.0
+
+[compare changes](https://github.com/AntelopeJS/mongodb/compare/v1.9.5...v1.10.0)
+
+### 🩹 Fixes
+
+- **database:** Count between constant bounds on the index alone ([#241](https://github.com/AntelopeJS/mongodb/pull/241))
+- **database:** Read a list of ids nested in a query through _id ([#242](https://github.com/AntelopeJS/mongodb/pull/242))
+- **database:** Search a shared table through the index on the instance ([#244](https://github.com/AntelopeJS/mongodb/pull/244))
+- **connection:** Answer a read cut by a server restart ([#248](https://github.com/AntelopeJS/mongodb/pull/248))
+
+### 🏡 Chore
+
+- **deps:** Update antelopejs packages ([#249](https://github.com/AntelopeJS/mongodb/pull/249))
+- **deps:** Move @types/node to 24 ([#240](https://github.com/AntelopeJS/mongodb/pull/240))
+
+### ✅ Tests
+
+- **probe:** Give the test servers 120 s to start ([#247](https://github.com/AntelopeJS/mongodb/pull/247))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v1.9.5
 
 [compare changes](https://github.com/AntelopeJS/mongodb/compare/v1.9.4...v1.9.5)
