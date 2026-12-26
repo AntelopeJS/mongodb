@@ -16,6 +16,11 @@ interface Reading {
   level: number;
 }
 
+interface Moment {
+  _id: string;
+  at?: Date | Date[] | number | string | null;
+}
+
 interface Tables {
   events: Reading;
   indexed: Reading;
@@ -23,6 +28,8 @@ interface Tables {
   joined: Reading;
   shared: Reading;
   tuned: Reading;
+  clock: Moment;
+  mixed: Moment;
 }
 
 interface Work {
@@ -55,6 +62,8 @@ const schema = new Schema<Tables>(SCHEMA_ID, {
   joined: table,
   shared: table,
   tuned: table,
+  clock: { fields: {}, indexes: { at: {} } },
+  mixed: { fields: {}, indexes: { at: {} } },
 });
 
 function readings(count: number, owner: string): Reading[] {
@@ -79,7 +88,9 @@ function idsWithNote(rows: Reading[]): string[] {
   return ids(rows.filter((reading) => reading.note === NOTE));
 }
 
-function Readings(name: keyof Tables, instance?: string): Table<Reading> {
+type ReadingTable = Exclude<keyof Tables, "clock" | "mixed">;
+
+function Readings(name: ReadingTable, instance?: string): Table<Reading> {
   return schema.instance(instance).table(name);
 }
 
@@ -240,5 +251,71 @@ describe("index choice of a search on a field that no index holds", () => {
 
     expect(ids(answer)).to.have.members(idsWithNote(own));
     expect(work.documents).to.equal(READINGS / NOTES);
+  });
+});
+
+describe("index choice of a range between constant bounds", () => {
+  const LOW = 50;
+  const HIGH = 150;
+  const OWN_MOMENTS = 200;
+  const GUEST_MOMENTS = 120;
+  const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second));
+  const moments = (count: number, owner: string): Moment[] =>
+    Array.from({ length: count }, (_, second) => ({
+      _id: `${owner}-${second}`,
+      at: at(second),
+    }));
+  const clock = (instance?: string) => schema.instance(instance).table("clock");
+  const mixed = () => schema.instance().table("mixed");
+
+  before(async () => {
+    await clock().insert(moments(OWN_MOMENTS, "own")).run();
+    await clock(GUEST).insert(moments(GUEST_MOMENTS, GUEST)).run();
+    await mixed()
+      .insert([
+        { _id: "before", at: at(LOW - 1) },
+        { _id: "low", at: at(LOW) },
+        { _id: "inside", at: at(LOW + 1) },
+        { _id: "high", at: at(HIGH) },
+        { _id: "list-around", at: [at(LOW - 1), at(HIGH + 1)] },
+        { _id: "list-inside", at: [at(LOW + 1)] },
+        { _id: "number", at: LOW + 1 },
+        { _id: "text", at: "2026" },
+        { _id: "null", at: null },
+        { _id: "missing" },
+      ])
+      .run();
+  });
+
+  it("counts the rows of each instance on the index alone", async () => {
+    const cases: [string | undefined, number][] = [
+      [undefined, HIGH - LOW],
+      [GUEST, GUEST_MOMENTS - LOW],
+    ];
+    for (const [instance, expected] of cases) {
+      const { answer, work } = await profile(
+        "clock",
+        clock(instance).between("at", at(LOW), at(HIGH)).count(),
+      );
+
+      expect(answer).to.equal(expected);
+      expect(work.documents).to.equal(0);
+      expect(work.keys).to.be.at.most(expected + EXTRA_KEYS);
+    }
+  });
+
+  it("leaves out a list that holds a value of the range", async () => {
+    const range = () => mixed().between("at", at(LOW), at(HIGH));
+
+    expect(ids(await range().run())).to.have.members(["low", "inside"]);
+    expect(await range().count().run()).to.equal(2);
+  });
+
+  it("spans every type that sorts between bounds of two types", async () => {
+    const range = () => mixed().between("at", LOW, at(LOW));
+    const expected = ["before", "list-around", "list-inside", "number", "text"];
+
+    expect(ids(await range().run())).to.have.members(expected);
+    expect(await range().count().run()).to.equal(expected.length);
   });
 });

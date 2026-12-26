@@ -17,6 +17,7 @@ import { ExternalTarget, PredicateAfterRows } from "./external-selection";
 import { ExternalStages } from "./external-stages";
 import { RunExternalWrite } from "./external-writes";
 import { UpsertAll } from "./conflict-upsert";
+import { CountOnKeys, RangeBounds } from "./index-bounds";
 import { ID_HINT, ScanHint } from "./index-hints";
 import {
   buildInitialPipeline,
@@ -388,14 +389,16 @@ export class SelectionQuery extends AggregationPipeline {
     assert(this.resultType === "table");
     this.resultType = "selection";
     const index = this.resolveQueriedIndex(stage.options?.index);
-    if (this.external?.between(SingleIndexField(index), stage)) {
+    const field = SingleIndexField(index);
+    if (this.external?.between(field, stage)) {
       return;
     }
-    const indexVar = `$${SingleIndexField(index)}`;
+    const indexVar = `$${field}`;
     const low = await DecodeValue(stage.args[0], this.context);
     const high = await DecodeValue(stage.args[1], this.context);
     this.pipeline.push({
       $match: {
+        ...(index.definition && RangeBounds(field, ...stage.args)),
         $expr: { $and: [{ $gte: [indexVar, low] }, { $lt: [indexVar, high] }] },
       },
     });
@@ -426,6 +429,10 @@ export class SelectionQuery extends AggregationPipeline {
       ResolveIndex(this.schemaId, this.tableName, stage.options.index).fields,
     );
     return super.stage_orderBy(stage);
+  }
+
+  protected override rowCount(): Document {
+    return CountOnKeys(this.pipeline) ?? super.rowCount();
   }
 
   protected override stage_count(stage: QueryStage<"count">) {
