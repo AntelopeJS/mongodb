@@ -12,6 +12,34 @@ import { INSTANCE_FIELD, isDocument, PRIMARY_KEY } from "./utils";
  */
 export const ID_HINT = { [PRIMARY_KEY]: 1 };
 
+function InstanceWithoutIndex(stage: Document): Document {
+  const instanceId: unknown = stage.$match[INSTANCE_FIELD];
+  const stored = { $ifNull: [`$${INSTANCE_FIELD}`, null] };
+  return { $match: { $expr: { $eq: [stored, { $literal: instanceId }] } } };
+}
+
+/**
+ * The stages of a query as another one nests them, where MongoDB takes no hint. A list of `_id`s then
+ * leaves MongoDB the index on `_id` alone: no index serves its filter on the instance, nor a filter or
+ * a sort behind the limit, which cuts no row.
+ */
+export function NestedStages({
+  hint,
+  initialFilter,
+  pipeline,
+}: NestedQuery): Document[] {
+  if (hint !== ID_HINT) {
+    return pipeline;
+  }
+  const [list, ...later] = pipeline.slice(initialFilter.length);
+  return [
+    list,
+    ...initialFilter.map(InstanceWithoutIndex),
+    { $limit: Number.MAX_SAFE_INTEGER },
+    ...later,
+  ];
+}
+
 /** Reads the collection as it is stored, through no index. */
 const SCAN_HINT = { $natural: 1 };
 
@@ -24,6 +52,12 @@ const WILDCARD = "$**";
 interface TableQuery {
   schemaId: string;
   tableName: string;
+  pipeline: Document[];
+}
+
+interface NestedQuery {
+  hint?: Document;
+  initialFilter: Document[];
   pipeline: Document[];
 }
 
