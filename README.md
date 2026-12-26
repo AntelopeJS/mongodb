@@ -115,6 +115,15 @@ An instance that starts while another one builds the new indexes waits for them 
 
 Both versions can run on one database. The older version builds its own indexes again when it starts, and the next start of the later version drops them. After a permanent return to the older version, drop the indexes whose name ends with `__id` by hand.
 
+## When the server restarts
+
+A query can meet a connection that the server has just ended, as in a restart or a crash. What happens then depends on the query:
+
+- A read waits until the server is reachable, then runs again, once. It fails when the server stays away longer than the `serverSelectionTimeoutMS` of `options`, 30 seconds by default.
+- An insert waits and runs again in the same way on a replica set, unless `options` turns `retryWrites` off. The driver numbers it, so MongoDB applies it once.
+- A write that MongoDB cannot number, such as the `updateMany` behind `update` and the `deleteMany` behind `delete`, fails with a `MongoNetworkError` and is not sent again. An atomic mutation is not sent again either, and answers `unknown`.
+- A cursor that was open fails. So does a read in a transaction of the driver's client, which `withTransaction` of the driver runs again from the start.
+
 ## Documentation
 
 - [Database](https://interfaces.antelopejs.com/docs/database) documents the `@antelopejs/interface-database` contract that this module implements.
