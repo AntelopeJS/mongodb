@@ -330,7 +330,7 @@ export class PipelineCore {
   }
 
   /** The path of the row's value, or of each row's, once a `$lookup` wrote the rows to `field`. */
-  protected valueIn(field: string) {
+  public valueIn(field: string) {
     return `$${field}${this.wrappedObject ? `.${this.wrappedObject}` : ""}`;
   }
 

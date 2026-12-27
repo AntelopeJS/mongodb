@@ -8,7 +8,7 @@ import {
 } from "@antelopejs/interface-database/common";
 
 import { GetIndex } from "./schema";
-import { ArrayLookup } from "./array-lookup";
+import { ArrayLookup, ArrayQueryLookup } from "./array-lookup";
 import { NestedStages } from "./index-hints";
 import { type GroupMapperField, SplitGroupFields } from "./group-field";
 import {
@@ -107,45 +107,50 @@ export class AggregationPipeline extends PipelineCore {
     this.context.subquery = async (subQuery, scope) => {
       const tmp = Temporary("join");
       const tmpRoot = Temporary("parentRoot");
-      const rightStream = await this.readTable(
-        subQuery,
-        scope.withRoot(`$$${tmpRoot}`),
-      );
-      assert(rightStream, "Subquery must read a table");
-
       const getStage = subQuery.find(
         (s) => s.stage === "get" || s.stage === "getAll",
       );
       const fkExpr = getStage?.args?.[0]
         ? await DecodeValue(getStage.args[0], scope)
         : null;
-      const arraySource = isString(fkExpr)
-        ? scope.mapVarSources.get(fkExpr)
-        : undefined;
+      const element = isString(fkExpr) ? fkExpr : "";
+      const source = scope.mapVarSources.get(element);
+      const isWholeRow = subQuery.at(-1) === getStage;
+      const rightScope = scope.withRoot(`$$${tmpRoot}`);
+      if (!isWholeRow) {
+        rightScope.mapVarSources.delete(element);
+      }
+      const rightStream = await this.readTable(subQuery, rightScope);
+      assert(rightStream, "Subquery must read a table");
 
-      if (arraySource && getStage) {
-        const plan = ArrayLookup(
-          rightStream,
-          getStage,
-          fkExpr,
-          arraySource,
-          tmp,
-        );
+      this.pendingUnset.push(tmp);
+      if (source && getStage && isWholeRow) {
+        const plan = ArrayLookup(rightStream, getStage, element, source, tmp);
         this.pipeline.push(plan.stage);
-        this.pendingUnset.push(tmp);
         return plan.match;
       }
 
-      this.pipeline.push({
-        $lookup: {
-          from: rightStream.collection,
-          let: { [tmpRoot]: "$$ROOT" },
-          pipeline: NestedStages(rightStream),
-          as: tmp,
-        },
-      });
-      this.pendingUnset.push(tmp);
-      const resultField = rightStream.valueIn(tmp);
+      let resultField: Document | string = rightStream.valueIn(tmp);
+      if (source) {
+        const plan = ArrayQueryLookup(
+          rightStream,
+          element,
+          source,
+          tmpRoot,
+          tmp,
+        );
+        this.pipeline.push(plan.stage);
+        resultField = plan.match;
+      } else {
+        this.pipeline.push({
+          $lookup: {
+            from: rightStream.collection,
+            let: { [tmpRoot]: "$$ROOT" },
+            pipeline: NestedStages(rightStream),
+            as: tmp,
+          },
+        });
+      }
       if (rightStream.singleElement) {
         const first = { $first: resultField };
         const none = rightStream.emptyAnswer() ?? null;
