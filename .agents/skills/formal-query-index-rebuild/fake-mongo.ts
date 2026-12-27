@@ -190,9 +190,13 @@ export class FakeDatabase {
     });
   }
 
+  private async *rows(label: string) {
+    yield* await this.read(label);
+  }
+
   collection(name: string) {
     return {
-      aggregate: () => ({ toArray: () => this.read(`${name} aggregate`) }),
+      aggregate: () => this.rows(`${name} aggregate`),
       find: () => ({
         project: () => ({ toArray: () => this.read(`${name} find`) }),
       }),

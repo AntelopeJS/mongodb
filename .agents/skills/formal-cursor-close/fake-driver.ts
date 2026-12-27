@@ -153,8 +153,8 @@ export class FakeCursor {
     return undefined;
   }
 
-  readBufferedDocuments(): Document[] {
-    return this.buffer.splice(0);
+  readBufferedDocuments(number: number): Document[] {
+    return this.buffer.splice(0, number);
   }
 
   /**
