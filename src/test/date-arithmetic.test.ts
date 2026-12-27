@@ -74,6 +74,21 @@ describe("add and sub on a date", () => {
     );
   });
 
+  it("timeofday answers the seconds since midnight in the timezone it is given", async () => {
+    assert.deepEqual(
+      await Rows()
+        .map((row) => ({
+          utc: row.key("bornAt").timeofday(),
+          offset: row.key("bornAt").timeofday("+05:30"),
+          named: ValueProxy.constant(
+            new Date("2024-01-02T23:30:15Z"),
+          ).timeofday("Europe/Brussels"),
+        }))
+        .run(),
+      [{ utc: 5, offset: 5 * 3600 + 30 * 60 + 5, named: 30 * 60 + 15 }],
+    );
+  });
+
   it("add and sub still read numbers on a number", async () => {
     assert.deepEqual(
       await Rows()

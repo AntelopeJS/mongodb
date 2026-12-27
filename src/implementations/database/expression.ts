@@ -307,7 +307,7 @@ class Expression {
       timezone,
     };
   }
-  @CondenseValue
+  /** The value may be the `{ date, timezone }` argument of a date operator, which no `$let` variable can hold. */
   stage_date_tod() {
     return {
       $add: [
