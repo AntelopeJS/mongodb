@@ -20,6 +20,7 @@ The MongoDB backend of AntelopeJS, published as `@antelopejs/mongodb`. It implem
 - `pnpm test` builds `dist`, then runs `ajs module test .`, which loads this module with the config from `src/test/antelope.test.ts` and runs the compiled suites in `dist/test` plus the conformance suites shipped in `@antelopejs/interface-database/dist/tests` (most of the tests). Changing the installed interface-database version changes that suite.
 - The test project starts a single-node MongoDB 8.0.8 replica set with `mongodb-memory-server-core` (change streams need a replica set). The first run downloads the server binary, so it needs network access; later runs reuse the cache.
 - `pnpm test` then runs the external-mode suites in `dist/test-external` with `MONGO_TEST_MODE=external`: the test project starts a replica set with authentication on, seeds the client database as its owner, turns its profiler on, and constructs the module as the `erp_writer` account. `pnpm test:external` runs only those suites.
+- To run one suite after `pnpm run build`: `pnpm exec ajs module test . --timeout 30000 -f dist/test/<suite>.test.js`, with `MONGO_TEST_MODE=external` in front for a suite of `dist/test-external`. The test project starts its own MongoDB, so no lease is needed.
 - `pnpm run checks` runs every test suite; nothing else needs to run separately.
 
 <!-- antelopejs-guardrails:start -->
