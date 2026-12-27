@@ -1,5 +1,4 @@
 import diagnosticsChannel from "node:diagnostics_channel";
-import { once } from "node:events";
 import net from "node:net";
 
 import { isDocument, isString } from "../implementations/database/utils";
@@ -81,10 +80,7 @@ export class RestartingServer {
     }
     this.received.length = 0;
     if (moment === "reset") {
-      followed.pause();
-      const reset = [...this.accepted].map((socket) => once(socket, "close"));
-      this.leave((socket) => socket.resetAndDestroy());
-      await Promise.all(reset);
+      this.resetAtNextWrite(followed);
       return send();
     }
     const sent = new Promise<T>((resolve, reject) => {
@@ -104,6 +100,16 @@ export class RestartingServer {
   public close(): void {
     diagnosticsChannel.unsubscribe(SOCKET_CHANNEL, this.track);
     this.leave((socket) => socket.destroy());
+  }
+
+  /** Resets every connection as `followed` is written to, so Node has no turn to read the reset before that write. */
+  private resetAtNextWrite(followed: net.Socket): void {
+    const write = followed.write.bind(followed);
+    followed.write = (chunk: Uint8Array | string) => {
+      followed.write = write;
+      this.leave((socket) => socket.resetAndDestroy());
+      return write(chunk);
+    };
   }
 
   private leave(cut: (socket: net.Socket) => void): void {
