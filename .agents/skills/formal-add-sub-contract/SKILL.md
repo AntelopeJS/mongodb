@@ -7,7 +7,7 @@ description: Property check, with fast-check and a real mongod, of ValueProxy ad
 
 The interface-database contract says `add` adds seconds to a date, adds two numbers, or concatenates two strings or two lists, and answers null when its operand is null; `sub` moves a date back by seconds, answers the seconds between two dates and subtracts two numbers. MongoDB reads a number on a date as milliseconds, and the server folds the constant branches of a `$cond` ahead of choosing one, so the translation in `expression.ts` branches on `$type` and moves receivers into a `$let` (#119, #120). A break here answers the wrong date, the wrong number of seconds, or makes MongoDB refuse the whole pipeline.
 
-The check builds each query with the real `ValueProxy` of interface-database, runs it through the real `RunQuery` of `src/` against a mongod 8.0.8 that `mongodb-memory-server-core` starts, and compares the answer with `reference.ts`, the contract in plain JavaScript. It covers every combination of operation (`add`, `sub`), receiver kind (a field, a constant, a `$let`-bound expression: `field.default(value)`), receiver type, operand kind (a field or a constant) and operand type, over the types date, number, string, list and null. fast-check draws the values of each type with a fixed seed.
+The check builds each query with the real `ValueProxy` of interface-database, runs it through the real `RunQuery` of `src/` against a mongod 8.0.8 that `mongodb-memory-server-core` starts, and compares the answer with `reference.ts`, the contract in plain JavaScript. It covers every combination of operation (`add`, `sub`), receiver kind (a field, a constant, a `$let`-bound expression: `field.default(value)`), receiver type, operand kind (a field or a constant) and operand type, over the types date, number, string, list and null. fast-check draws the values of each type with a fixed seed, and the operands with the next one, so a receiver never meets its own value.
 
 - `check.mjs` compiles this folder and the `src/` files it imports into a scratch folder with the repository's `tsc`, runs `check.ts` there, and deletes the folder.
 - `check.ts` runs each case on a one-row collection and judges it by the rules.
@@ -26,8 +26,8 @@ node .agents/skills/formal-add-sub-contract/check.mjs --full   # full bounds
 
 | Bounds | Values per type | Cases | Wall time |
 | --- | --- | --- | --- |
-| CI (default) | 2 | 600 | 3 s |
-| Full (`--full`) | 8 | 2,400 | 4 s |
+| CI (default) | 4 | 1,200 | 6 s |
+| Full (`--full`) | 8 | 2,400 | 8 s |
 
 Times are one run on a machine that had the binary cached, `tsc` included.
 
@@ -55,7 +55,7 @@ A finding is judged by its rule name alone, so a finding that gets worse in the 
 
 ## Findings at 5a4e815
 
-**F1, a combination outside the contract fails the whole pipeline (`OutsideContractNeverFailsPipeline`).** Under the CI bounds 324 of the 600 cases are outside the contract and fail. MongoDB raises an error on the first row, so a query that maps one ill-typed row returns nothing. The failing combinations: `add` on a date, number or string receiver with an operand of another type (`$multiply only supports numeric types, not date`, `$concat only supports strings, not array`, `$add only supports numeric or date types, not string`), `add` on a list with an operand of another type, and `sub` on a string, list or number receiver, or on a date receiver with a string or list operand (`can't $subtract int from string`, `$multiply only supports numeric types, not array`). A null receiver fails only for `sub` with a string or a list operand. The types of `ValueProxy` reject these calls at compile time, so a typed caller never sends them. Whether an untyped caller, such as a query a user composes at run time, should get null or a typed error is the owner's call.
+**F1, a combination outside the contract fails the whole pipeline (`OutsideContractNeverFailsPipeline`).** Under the CI bounds 648 of the 1,200 cases are outside the contract and fail. MongoDB raises an error on the first row, so a query that maps one ill-typed row returns nothing. The failing combinations: `add` on a date, number or string receiver with an operand of another type (`$multiply only supports numeric types, not date`, `$concat only supports strings, not array`, `$add only supports numeric or date types, not string`), `add` on a list with an operand of another type, and `sub` on a string, list or number receiver, or on a date receiver with a string or list operand (`can't $subtract int from string`, `$multiply only supports numeric types, not array`). A null receiver fails only for `sub` with a string or a list operand. The types of `ValueProxy` reject these calls at compile time, so a typed caller never sends them. Whether an untyped caller, such as a query a user composes at run time, should get null or a typed error is the owner's call.
 
 Neither finding is filed as an issue yet.
 
@@ -83,7 +83,7 @@ The sync commit is `5a4e815` on AntelopeJS/mongodb `next`.
 
 ## Bounds and what is left out
 
-A pass covers every combination of the table under "The rules" with 2 values per type, or 8 with `--full`. The values are integers for numbers, dates between 1970 and 2096, strings of up to 6 characters and lists of up to 3 integers. The check leaves out:
+A pass covers every combination of the table under "The rules" with 4 values per type, or 8 with `--full`. The values are integers for numbers, dates between 1970 and 2096, strings of up to 6 characters and lists of up to 3 integers. The check leaves out:
 
 - an operand that is itself a `$let`-bound or computed expression: the operand is a field or a constant.
 - fractional numbers, `NaN`, infinities and dates out of range.
@@ -99,3 +99,6 @@ Each scratch change was applied to `src/` at the sync commit. Every run exited 1
 | --- | --- |
 | `MILLISECONDS_PER_SECOND` is 1: a number on a date reads as milliseconds, the code before #119 | `BROKEN AnswersContract` |
 | `CondenseValue` keeps a constant string receiver inline, the code before #120 | `BROKEN NeverFailsPipeline` |
+| `stage_sub` answers the milliseconds between two dates, without its `$divide` | `BROKEN AnswersContract` |
+| `stage_sub` subtracts the receiver from the operand when both are dates | `BROKEN AnswersContract` |
+| `addByReceiver` swaps the operands of `$concat`, or those of `$concatArrays` | `BROKEN AnswersContract` |
