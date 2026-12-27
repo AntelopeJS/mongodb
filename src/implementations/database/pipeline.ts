@@ -9,7 +9,7 @@ import {
 
 import { GetIndex } from "./schema";
 import { ArrayLookup, ArrayQueryLookup } from "./array-lookup";
-import { NestedStages } from "./index-hints";
+import { MatchStoredRows, NestedStages } from "./index-hints";
 import { type GroupMapperField, SplitGroupFields } from "./group-field";
 import {
   type ArgumentProvider,
@@ -423,17 +423,7 @@ export class AggregationPipeline extends PipelineCore {
     foreignField: string,
     as: string,
   ): Document[] {
-    return [
-      {
-        $lookup: {
-          from: right.collection,
-          localField,
-          foreignField,
-          as,
-          pipeline: [HasValue(foreignField), ...right.pipeline],
-        },
-      },
-    ];
+    return MatchStoredRows(right, { localField, foreignField, as });
   }
 
   /** The stages that write to `as` the rows `right` answers whose key the local one names. */

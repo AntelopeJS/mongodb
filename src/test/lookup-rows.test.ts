@@ -1,5 +1,9 @@
 import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
+import type { Document } from "mongodb";
+
+import { GetCollection, GetDatabase } from "../connection";
+import { collectionName } from "../implementations/database/utils";
 
 interface Post {
   _id: string;
@@ -111,5 +115,142 @@ describe("a lookup over the rows its other stream answers", () => {
 
     expect(post.author ?? null).to.equal(null);
     expect(tagged.tags).to.deep.equal([BOB]);
+  });
+});
+
+describe("a lookup on the _id of the other stream", () => {
+  const OTHER_INSTANCE = "lookup-rows-guest";
+  const MEMBERS = 50;
+  const byId = new Schema<{ posts: Post; users: User }>("lookup-by-id", {
+    posts: { fields: {}, indexes: {} },
+    users: { fields: {}, indexes: { rank: {}, handle: {} } },
+  });
+  const members = () => byId.instance(INSTANCE).table("posts").orderBy("_id");
+  const people = (instance = INSTANCE) =>
+    byId.instance(instance).table("users");
+  const handles = () => people().pluck("_id", "handle");
+  const person = (position: number) => ({
+    _id: `u${position}`,
+    rank: position,
+    handle: `h${position}`,
+  });
+
+  const planCacheLookups = async () => {
+    const database = await GetDatabase();
+    const status = await database.admin().serverStatus();
+    const hits: unknown = status.metrics.query.planCache.classic.hits;
+    const misses: unknown = status.metrics.query.planCache.classic.misses;
+    return Number(hits) + Number(misses);
+  };
+
+  before(async () => {
+    await byId.createInstance(INSTANCE).run();
+    await byId.createInstance(OTHER_INSTANCE).run();
+    await people()
+      .insert(Array.from({ length: MEMBERS }, (_, at) => person(at)))
+      .run();
+    await people(OTHER_INSTANCE)
+      .insert({ _id: "guest", handle: "guest", rank: 0 })
+      .run();
+    const stored = await GetCollection(collectionName("lookup-by-id", "users"));
+    const keyless: Document = { _id: null, _instance: INSTANCE };
+    await stored.insertOne(keyless);
+  });
+
+  after(async () => {
+    await byId.destroyInstance(INSTANCE).run();
+    await byId.destroyInstance(OTHER_INSTANCE).run();
+  });
+
+  afterEach(async () => {
+    await byId.instance(INSTANCE).table("posts").delete().run();
+  });
+
+  it("reads the joined rows without planning a query for each of them", async () => {
+    await byId
+      .instance(INSTANCE)
+      .table("posts")
+      .insert(
+        Array.from({ length: MEMBERS }, (_, at) => ({
+          _id: `p${at}`,
+          author: `u${at}`,
+        })),
+      )
+      .run();
+
+    const start = await planCacheLookups();
+    await members().lookup(people(), "author", "_id").run();
+    const afterWhole = await planCacheLookups();
+    await members().lookup(handles(), "author", "_id").run();
+    const afterPlucked = await planCacheLookups();
+
+    expect(afterWhole - start).to.be.below(MEMBERS / 2);
+    expect(afterPlucked - afterWhole).to.be.below(MEMBERS / 2);
+  });
+
+  it("joins no row of another instance, nor any for a key that is null, missing or unknown", async () => {
+    await byId
+      .instance(INSTANCE)
+      .table("posts")
+      .insert([
+        { _id: "p1", author: "u1" },
+        { _id: "p2", author: "guest" },
+        { _id: "p3", author: null },
+        { _id: "p4" },
+        { _id: "p5", author: "nobody" },
+      ])
+      .run();
+
+    const whole = await members().lookup(people(), "author", "_id").run();
+    const plucked = await members().lookup(handles(), "author", "_id").run();
+
+    const none = [null, null, null, null];
+    expect(whole.map((post) => post.author ?? null)).to.deep.equal([
+      { ...person(1), _instance: INSTANCE },
+      ...none,
+    ]);
+    expect(plucked.map((post) => post.author ?? null)).to.deep.equal([
+      { _id: "u1", handle: "h1" },
+      ...none,
+    ]);
+  });
+
+  it("answers the rows of a list of keys once each, in the order of their _id", async () => {
+    await byId
+      .instance(INSTANCE)
+      .table("posts")
+      .insert([
+        { _id: "p1", tags: ["u3", "guest", "u1", "u3", "nobody"] },
+        { _id: "p2", tags: [] },
+      ])
+      .run();
+
+    const rows = await members().lookup(handles(), "tags", "_id").run();
+
+    expect(rows.map((post) => post.tags)).to.deep.equal([
+      [
+        { _id: "u1", handle: "h1" },
+        { _id: "u3", handle: "h3" },
+      ],
+      [],
+    ]);
+  });
+
+  it("keeps the fields it plucks in the order they are stored", async () => {
+    await byId
+      .instance(INSTANCE)
+      .table("posts")
+      .insert({ _id: "p1", author: "u1" })
+      .run();
+
+    const [post] = await members()
+      .lookup(people().pluck("_id", "handle", "rank"), "author", "_id")
+      .run();
+
+    expect(Object.keys(post.author ?? {})).to.deep.equal([
+      "_id",
+      "rank",
+      "handle",
+    ]);
   });
 });

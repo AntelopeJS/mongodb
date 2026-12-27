@@ -4,7 +4,13 @@ import { INSTANCE_INDEX } from "../../connection";
 import { Holds } from "./group-rows";
 import type { InstanceContext } from "./instance-scope";
 import { DeclaredIndexFields } from "./schema";
-import { INSTANCE_FIELD, isDocument, PRIMARY_KEY } from "./utils";
+import {
+  HasValue,
+  INSTANCE_FIELD,
+  isDocument,
+  NamesField,
+  PRIMARY_KEY,
+} from "./utils";
 
 /**
  * Reads the rows of a list of `_id`s through the index on `_id`. Without it, MongoDB also tries each index
@@ -13,10 +19,15 @@ import { INSTANCE_FIELD, isDocument, PRIMARY_KEY } from "./utils";
  */
 export const ID_HINT = { [PRIMARY_KEY]: 1 };
 
-function InstanceWithoutIndex(stage: Document): Document {
+/** Whether the document at `root` passes `stage`, the filter on an instance, as an expression. */
+function IsOfInstance(root: string, stage: Document): Document {
   const instanceId: unknown = stage.$match[INSTANCE_FIELD];
-  const stored = { $ifNull: [`$${INSTANCE_FIELD}`, null] };
-  return { $match: { $expr: { $eq: [stored, { $literal: instanceId }] } } };
+  const stored = { $ifNull: [`${root}.${INSTANCE_FIELD}`, null] };
+  return { $eq: [stored, { $literal: instanceId }] };
+}
+
+function InstanceWithoutIndex(stage: Document): Document {
+  return { $match: { $expr: IsOfInstance("$$ROOT", stage) } };
 }
 
 /**
@@ -41,6 +52,85 @@ export function NestedStages({
   ];
 }
 
+/** The fields `stage` keeps, `_id` included, when all it does is keep whole top-level ones. */
+function PluckedFields(stage: Document): string[] | undefined {
+  const kept: unknown = stage.$project;
+  const names = isDocument(kept) ? Object.keys(kept) : [];
+  const isPluck =
+    isDocument(kept) &&
+    names.length > 0 &&
+    names.every((name) => kept[name] === 1 && NamesField(name));
+  return isPluck ? [PRIMARY_KEY, ...names] : undefined;
+}
+
+/** `document` cut down to the fields `names`, in the order they are stored. */
+function Plucked(document: string, names: string[]): Document {
+  return {
+    $arrayToObject: {
+      $filter: {
+        input: { $objectToArray: document },
+        as: "field",
+        cond: { $in: ["$$field.k", names] },
+      },
+    },
+  };
+}
+
+/**
+ * The documents of `right` among `matches`, those a `$lookup` read by their `_id` alone, as an
+ * expression. Undefined when the query does more than select an instance and pluck fields.
+ */
+function SelectedAmong(
+  matches: string,
+  { initialFilter, pipeline }: NestedQuery,
+): Document | undefined {
+  const [pluck, ...others] = pipeline.slice(initialFilter.length);
+  const names = pluck && PluckedFields(pluck);
+  if (others.length > 0 || (pluck && !names)) {
+    return undefined;
+  }
+  const cond = {
+    $and: [
+      { $gt: [`$$this.${PRIMARY_KEY}`, null] },
+      ...initialFilter.map((stage) => IsOfInstance("$$this", stage)),
+    ],
+  };
+  const selected = {
+    $sortArray: {
+      input: { $filter: { input: matches, cond } },
+      sortBy: { [PRIMARY_KEY]: 1 },
+    },
+  };
+  return names
+    ? { $map: { input: selected, in: Plucked("$$this", names) } }
+    : selected;
+}
+
+/**
+ * The stages that write to `as` the documents of `right` whose stored key the local one names, through
+ * an index. MongoDB plans and runs the pipeline of a `$lookup` again for each document it joins, which
+ * costs several times the read itself, so a join on `_id`, which reads one document for each key, goes
+ * without one when it can.
+ */
+export function MatchStoredRows(
+  right: NestedQuery & { collection: string },
+  { localField, foreignField, as }: LookupFields,
+): Document[] {
+  const lookup = { from: right.collection, localField, foreignField, as };
+  const selected =
+    foreignField === PRIMARY_KEY ? SelectedAmong(`$${as}`, right) : undefined;
+  return selected
+    ? [{ $lookup: lookup }, { $addFields: { [as]: selected } }]
+    : [
+        {
+          $lookup: {
+            ...lookup,
+            pipeline: [HasValue(foreignField), ...right.pipeline],
+          },
+        },
+      ];
+}
+
 /** Reads the collection as it is stored, through no index. */
 const SCAN_HINT = { $natural: 1 };
 
@@ -62,6 +152,12 @@ interface NestedQuery {
   hint?: Document;
   initialFilter: Document[];
   pipeline: Document[];
+}
+
+interface LookupFields {
+  localField: string;
+  foreignField: string;
+  as: string;
 }
 
 interface TableLook {
