@@ -13,7 +13,7 @@ import { GetCollection } from "../../connection";
 import { SchemaInitialized } from "../../schema-initialization";
 import { TimeLimit } from "./external-probe";
 import { RenderOutput } from "./external-read";
-import { ExternalTarget, PredicateAfterRows } from "./external-selection";
+import { ExternalTarget } from "./external-selection";
 import { ExternalStages } from "./external-stages";
 import { RunExternalWrite } from "./external-writes";
 import { UpsertAll } from "./conflict-upsert";
@@ -468,15 +468,6 @@ export class SelectionQuery extends AggregationPipeline {
 
   protected override stage_max(stage: QueryStage<"max">) {
     return this.reduceNatively(stage, "$max") ? this : super.stage_max(stage);
-  }
-
-  protected override async stage_join(stage: QueryStage<"join">) {
-    const from = this.pipeline.length;
-    const joined = await super.stage_join(stage);
-    if (this.external) {
-      PredicateAfterRows(this.pipeline, from);
-    }
-    return joined;
   }
 
   protected override async stage_lookup(stage: QueryStage<"lookup">) {

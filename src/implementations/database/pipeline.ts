@@ -120,7 +120,7 @@ export class AggregationPipeline extends PipelineCore {
         },
       });
       this.pendingUnset.push(tmp);
-      const resultField = `$${tmp}${rightStream.wrappedObject ? `.${rightStream.wrappedObject}` : ""}`;
+      const resultField = rightStream.valueIn(tmp);
       if (rightStream.singleElement) {
         const first = { $first: resultField };
         return { $ifNull: [first, null] };
@@ -286,15 +286,15 @@ export class AggregationPipeline extends PipelineCore {
           from: rightStream.collection,
           let: { [tmp]: root },
           pipeline: [
+            ...rightStream.pipeline,
             {
               $match: {
                 $expr: await DecodeFunction(predicate, this.context, [
                   `$$${tmp}`,
-                  "$$ROOT",
+                  rightStream.getRoot(),
                 ]),
               },
             },
-            ...rightStream.pipeline,
           ],
           as: tmp,
         },
@@ -303,6 +303,11 @@ export class AggregationPipeline extends PipelineCore {
         $unwind: {
           path: `$${tmp}`,
           preserveNullAndEmptyArrays: !innerOnly,
+        },
+      },
+      {
+        $addFields: {
+          [tmp]: { $ifNull: [rightStream.valueIn(tmp), null] },
         },
       },
     );
