@@ -213,14 +213,22 @@ export class AggregationPipeline extends PipelineCore {
     return this;
   }
 
+  /** Drops the fields the reads of other tables added: beside the row's value, and inside one that merged the row. */
   private flushPendingUnset() {
+    const { wrappedObject } = this;
     if (this.pendingUnset.length > 0) {
-      const fields = this.wrappedObject
-        ? this.pendingUnset.map((f) => `${this.wrappedObject}.${f}`)
-        : this.pendingUnset;
-      this.pipeline.push({ $unset: fields });
+      const merged = wrappedObject
+        ? this.pendingUnset.map((field) => `${wrappedObject}.${field}`)
+        : [];
+      this.pipeline.push({ $unset: [...this.pendingUnset, ...merged] });
       this.pendingUnset = [];
     }
+  }
+
+  protected override async stage_filter(stage: QueryStage<"filter">) {
+    await super.stage_filter(stage);
+    this.flushPendingUnset();
+    return this;
   }
 
   protected async stage_map(stage: QueryStage<"map">) {
@@ -311,10 +319,9 @@ export class AggregationPipeline extends PipelineCore {
         },
       },
     );
+    this.pendingUnset.push(tmp);
     this.setRoot(await DecodeFunction(mapper, this.context, [root, `$${tmp}`]));
-    this.pipeline.push({
-      $unset: [tmp],
-    });
+    this.flushPendingUnset();
     return this;
   }
 
