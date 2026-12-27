@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { Disconnect } from "../../../src/connection";
 import { CloseCursor, ReadCursor } from "../../../src/implementations/database/query";
 import type { QueryStage } from "../../../src/implementations/database/utils";
+import { AllowSchemaInitializations, StartSchemaInitialization } from "../../../src/schema-initialization";
 import { exploreOrders, type Schedule } from "../formal-query-index-rebuild/explore";
 import { Server } from "./fake-driver";
 import { type Call, type Limits, RULES, type Run, type Scenario, scenarios } from "./rules";
@@ -14,6 +15,7 @@ const BOUNDS = {
   full: { limits: { items: 5, changeItems: 3, reads: 4 }, orders: 200000 },
 };
 const MAX_STEPS = 200;
+const SCHEMA = "formal";
 let requests = 7300;
 
 /** Rules the code breaks today; SKILL.md records each one. */
@@ -24,7 +26,7 @@ let judged = false;
 
 function readStages(scenario: Scenario): QueryStage[] {
   const stages: QueryStage[] = [
-    { stage: "schema", options: { id: "formal" }, args: [] },
+    { stage: "schema", options: { id: SCHEMA }, args: [] },
     { stage: "instance", options: { id: "tenant" }, args: [] },
     { stage: "table", options: { id: "rows" }, args: [] },
   ];
@@ -59,6 +61,7 @@ async function runScenario(schedule: Schedule, scenario: Scenario): Promise<Run>
   };
   const calls: Call[] = [];
   const stages = readStages(scenario);
+  StartSchemaInitialization(SCHEMA, () => schedule.step());
   const consumer = (async () => {
     for (let read = 1; read <= scenario.reads && !server.closeCalled; read += 1) {
       const call: Call = { name: `read ${read}`, state: "waiting" };
@@ -155,6 +158,7 @@ async function explore(options: Options): Promise<Exploration> {
   let orders = 0;
   let cut = 0;
   await connectFake();
+  AllowSchemaInitializations();
   for (const scenario of all) {
     const explored = await exploreOrders(async (schedule) => {
       const run = await runScenario(schedule, scenario);
