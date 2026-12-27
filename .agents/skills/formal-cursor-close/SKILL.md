@@ -81,6 +81,8 @@ The fake models those answers and a `getMore` that reaches a killed cursor as `C
 | close | `CloseCursor` (implementations/database/query.ts:149-153), `closeCursor` and `KillServerCursor` (implementations/database/pipeline-core.ts:44-55, 225-230) |
 | pre-images | `RequirePreImages` (implementations/database/instance-scope.ts:63) |
 | driver | `Connect` and `GetCollection` (connection.ts) over `fake-driver.ts` |
+| schema barrier | `StartSchemaInitialization` and `SchemaInitialized` (schema-initialization.ts) |
+| order of the steps | `exploreOrders` (.agents/skills/formal-query-index-rebuild/explore.ts) |
 
 The sync commit is `5a4e815` on AntelopeJS/mongodb `next`.
 
