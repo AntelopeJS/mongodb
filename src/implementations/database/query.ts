@@ -108,9 +108,25 @@ export async function RunQuery(stages: QueryStage[]) {
   return await query.run();
 }
 
+type CursorSource = Pick<AggregationPipeline, "readCursor" | "closeCursor">;
+
 interface OpenQuery {
-  opening: Promise<AggregationPipeline>;
-  query?: AggregationPipeline;
+  opening: Promise<CursorSource>;
+  query?: CursorSource;
+}
+
+/** What a cursor reads: the rows of a query, or the ids of a schema's instances in one batch. */
+async function decodeCursor(stages: QueryStage[]): Promise<CursorSource> {
+  const isList = stages.at(-1)?.stage === "listInstances";
+  const list = isList ? tryHandleLifecycle(stages) : undefined;
+  if (!list) {
+    return SelectionQuery.decode(stages);
+  }
+  const unread = [await list].flat().filter(isString);
+  return {
+    readCursor: () => Promise.resolve(unread.splice(0)),
+    closeCursor: () => Promise.resolve(),
+  };
 }
 
 const openQueries: Record<number, OpenQuery> = {};
@@ -118,9 +134,9 @@ const openQueries: Record<number, OpenQuery> = {};
 async function openQuery(
   reqId: number,
   stages: QueryStage[],
-): Promise<AggregationPipeline | undefined> {
+): Promise<CursorSource | undefined> {
   const entry = openQueries[reqId] ?? {
-    opening: SelectionQuery.decode(stages),
+    opening: decodeCursor(stages),
   };
   openQueries[reqId] = entry;
   try {
@@ -138,7 +154,14 @@ async function openQuery(
   }
 }
 
-const WRITE_STAGES = new Set(["insert", "update", "replace", "delete"]);
+const WRITE_STAGES = new Set([
+  "insert",
+  "update",
+  "replace",
+  "delete",
+  "createInstance",
+  "destroyInstance",
+]);
 
 /** Refuses a write read as a cursor, which would open the rows it selects and never write. */
 function RefuseCursorWrite(stages: QueryStage[]) {

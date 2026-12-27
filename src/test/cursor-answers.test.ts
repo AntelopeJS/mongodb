@@ -48,12 +48,30 @@ describe("a cursor on a query that is not a plain stream", () => {
     expect(await read(rows().count())).to.deep.equal([1]);
   });
 
+  it("yields each id that run() answers for the list of instances", async () => {
+    const other = `${INSTANCE}-other`;
+    await schema.createInstance(other).run();
+
+    expect(await read(schema.listInstances())).to.have.members([
+      INSTANCE,
+      other,
+    ]);
+
+    await schema.destroyInstance(other).run();
+    await schema.destroyInstance(INSTANCE).run();
+    expect(await read(schema.listInstances())).to.deep.equal([]);
+    await schema.createInstance(INSTANCE).run();
+    await rows().insert({ _id: "a", n: 1 }).run();
+  });
+
   it("refuses each write by its name, and leaves the table as it was", async () => {
     const writes: [string, Query<unknown>][] = [
       ["insert", rows().insert({ _id: "b", n: 2 })],
       ["update", rows().update({ n: 3 })],
       ["replace", rows().get("a").replace({ _id: "a", n: 4 })],
       ["delete", rows().delete()],
+      ["createInstance", schema.createInstance("cursor-made")],
+      ["destroyInstance", schema.destroyInstance(INSTANCE)],
     ];
 
     for (const [name, write] of writes) {
