@@ -1,4 +1,5 @@
 import diagnosticsChannel from "node:diagnostics_channel";
+import { once } from "node:events";
 import net from "node:net";
 
 import { isDocument, isString } from "../implementations/database/utils";
@@ -80,8 +81,10 @@ export class RestartingServer {
     }
     this.received.length = 0;
     if (moment === "reset") {
+      followed.pause();
+      const reset = [...this.accepted].map((socket) => once(socket, "close"));
       this.leave((socket) => socket.resetAndDestroy());
-      await new Promise((resolve) => setImmediate(resolve));
+      await Promise.all(reset);
       return send();
     }
     const sent = new Promise<T>((resolve, reject) => {
