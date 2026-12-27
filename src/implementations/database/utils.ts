@@ -154,6 +154,11 @@ export function RecordExpression(
   };
 }
 
+/** Drops the documents without a value at `field`, which `$lookup` takes for a match of a null, missing or empty local key. */
+export function HasValue(field: string): Document {
+  return { $match: { $expr: { $gt: [`$${field}`, null] } } };
+}
+
 export function DefaultConstant(
   data: string | Document,
   def: QueryStage<"key">["args"][1],

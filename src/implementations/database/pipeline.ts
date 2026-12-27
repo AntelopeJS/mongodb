@@ -14,6 +14,7 @@ import {
   DefaultConstant,
   DefaultExpression,
   hasKey,
+  HasValue,
   isCallable,
   isString,
   ReadField,
@@ -30,6 +31,15 @@ export type TableReader = (
 
 /** The stages after which the keys of an earlier `orderBy` still break the ties of the next one. */
 const KEEPS_SORT = new Set(["orderBy", "filter", "group"]);
+
+/** The stages that keep, order or complete the documents of a table one by one. */
+const ROW_BY_ROW_STAGES = new Set([
+  "$match",
+  "$sort",
+  "$lookup",
+  "$project",
+  "$unset",
+]);
 
 function buildRightStages(
   stage: QueryStage<"union" | "join" | "lookup">,
@@ -331,29 +341,23 @@ export class AggregationPipeline extends PipelineCore {
       buildRightStages(stage),
       this.context,
     );
-    assert(rightStream);
+    assert(rightStream, "Lookup must read a table");
 
+    const { otherKey } = stage.options;
     const localField = this.getField(stage.options.localKey);
-    const foreignField = stage.options.otherKey;
-
     const tmp = Temporary("lookup");
+    const matches = rightStream.valueIn(tmp);
     this.pipeline.push(
-      {
-        $lookup: {
-          from: rightStream.collection,
-          localField,
-          foreignField,
-          as: tmp,
-          pipeline: rightStream.pipeline,
-        },
-      },
+      ...(rightStream.selectsStoredRows()
+        ? this.matchStoredRows(rightStream, localField, otherKey, tmp)
+        : this.matchAnsweredRows(rightStream, localField, otherKey, tmp)),
       {
         $addFields: {
           [localField]: {
             $cond: [
               { $isArray: `$${localField}` },
-              `$${tmp}`,
-              { $arrayElemAt: [`$${tmp}`, 0] },
+              matches,
+              { $arrayElemAt: [matches, 0] },
             ],
           },
           [tmp]: "$$REMOVE",
@@ -361,6 +365,62 @@ export class AggregationPipeline extends PipelineCore {
       },
     );
     return this;
+  }
+
+  /** Whether the stages keep or drop each stored document by itself, so a match may run ahead of them. */
+  private selectsStoredRows(): boolean {
+    return (
+      !this.wrappedObject &&
+      this.pipeline.every((stage) =>
+        Object.keys(stage).every((name) => ROW_BY_ROW_STAGES.has(name)),
+      )
+    );
+  }
+
+  /** The stages that write to `as` the documents of `right` whose stored key the local one names, through an index. */
+  protected matchStoredRows(
+    right: AggregationPipeline,
+    localField: string,
+    foreignField: string,
+    as: string,
+  ): Document[] {
+    return [
+      {
+        $lookup: {
+          from: right.collection,
+          localField,
+          foreignField,
+          as,
+          pipeline: [HasValue(foreignField), ...right.pipeline],
+        },
+      },
+    ];
+  }
+
+  /** The stages that write to `as` the rows `right` answers whose key the local one names. */
+  private matchAnsweredRows(
+    right: AggregationPipeline,
+    localField: string,
+    otherKey: string,
+    as: string,
+  ): Document[] {
+    const keys = Temporary("keys");
+    const local = `$${localField}`;
+    const key = right.getField(otherKey);
+    return [
+      {
+        $lookup: {
+          from: right.collection,
+          let: { [keys]: { $cond: [{ $isArray: local }, local, [local]] } },
+          pipeline: [
+            ...right.pipeline,
+            HasValue(key),
+            { $match: { $expr: { $in: [`$${key}`, `$$${keys}`] } } },
+          ],
+          as,
+        },
+      },
+    ];
   }
 
   protected async stage_group(stage: QueryStage<"group">) {

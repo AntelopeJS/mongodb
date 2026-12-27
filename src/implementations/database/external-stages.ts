@@ -1,4 +1,3 @@
-import assert from "node:assert";
 import type { Document } from "mongodb";
 import type { ValueProxyOrValue } from "@antelopejs/interface-database";
 import type {
@@ -6,7 +5,7 @@ import type {
   QueryStage,
 } from "@antelopejs/interface-database/common";
 
-import { type DecodingContext, Temporary } from "./utils";
+import { type DecodingContext, HasValue, Temporary } from "./utils";
 import type { ExternalCollection } from "./external-descriptor";
 import { DecodeFunction, DecodeValue, IsConstantValue } from "./expression";
 import {
@@ -25,10 +24,11 @@ import {
 } from "./external-selection";
 import { ExternalMapperRefusal } from "./external-refusals";
 
-/** What a lookup needs of the read on the other side. */
-interface ExternalRead {
-  external?: ExternalStages;
-  pipeline: Document[];
+/** The fields a `$lookup` compares, and the one it writes. */
+interface LookupFields {
+  localField: string;
+  foreignField: string;
+  as: string;
 }
 
 const SINGLE_FIELD = 1;
@@ -194,55 +194,33 @@ export class ExternalStages {
     this.reduced();
     return true;
   }
+}
 
-  /**
-   * Appends a lookup from a local field to another external collection: the local value converted
-   * the way the other side stores it, matched natively, then the other side's rows.
-   */
-  public async lookup(
-    stage: QueryStage<"lookup">,
-    localField: string,
-    decode: (stages: QueryStage[]) => Promise<ExternalRead>,
-  ) {
-    const other = await decode(stage.args[0].build());
-    assert(
-      other.external,
-      "lookup reads another collection of the same external instance",
-    );
-    const { otherKey } = stage.options;
-    const candidates = Temporary("candidates");
-    const matches = Temporary("lookup");
-    this.pipeline.push(
-      {
-        $set: {
-          [candidates]: LookupCandidates(
-            other.external.collection,
-            otherKey,
-            `$${localField}`,
-          ),
-        },
+/**
+ * The stages that write to `as` the documents of another external collection the local field names:
+ * the local value converted the way the other side stores it, matched natively, then `pipeline`.
+ */
+export function MatchExternalRows(
+  other: ExternalCollection,
+  pipeline: Document[],
+  { localField, foreignField, as }: LookupFields,
+): Document[] {
+  const candidates = Temporary("candidates");
+  return [
+    {
+      $set: {
+        [candidates]: LookupCandidates(other, foreignField, `$${localField}`),
       },
-      {
-        $lookup: {
-          from: other.external.collection.collection,
-          localField: candidates,
-          foreignField: otherKey,
-          as: matches,
-          pipeline: other.pipeline,
-        },
+    },
+    {
+      $lookup: {
+        from: other.collection,
+        localField: candidates,
+        foreignField,
+        as,
+        pipeline: [HasValue(foreignField), ...pipeline],
       },
-      {
-        $set: {
-          [localField]: {
-            $cond: [
-              { $isArray: `$${localField}` },
-              `$${matches}`,
-              { $arrayElemAt: [`$${matches}`, 0] },
-            ],
-          },
-        },
-      },
-      { $unset: [candidates, matches] },
-    );
-  }
+    },
+    { $unset: candidates },
+  ];
 }

@@ -14,7 +14,7 @@ import { SchemaInitialized } from "../../schema-initialization";
 import { TimeLimit } from "./external-probe";
 import { RenderOutput } from "./external-read";
 import { ExternalTarget } from "./external-selection";
-import { ExternalStages } from "./external-stages";
+import { ExternalStages, MatchExternalRows } from "./external-stages";
 import { RunExternalWrite } from "./external-writes";
 import { UpsertAll } from "./conflict-upsert";
 import { CountOnKeys, RangeBounds } from "./index-bounds";
@@ -470,16 +470,24 @@ export class SelectionQuery extends AggregationPipeline {
     return this.reduceNatively(stage, "$max") ? this : super.stage_max(stage);
   }
 
-  protected override async stage_lookup(stage: QueryStage<"lookup">) {
+  protected override matchStoredRows(
+    right: AggregationPipeline,
+    localField: string,
+    foreignField: string,
+    as: string,
+  ): Document[] {
     if (!this.external) {
-      return super.stage_lookup(stage);
+      return super.matchStoredRows(right, localField, foreignField, as);
     }
-    await this.external.lookup(
-      stage,
-      this.getField(stage.options.localKey),
-      (stages) => SelectionQuery.decode(stages, this.context),
+    assert(
+      right instanceof SelectionQuery && right.external,
+      "lookup reads another collection of the same external instance",
     );
-    return this;
+    return MatchExternalRows(right.external.collection, right.pipeline, {
+      localField,
+      foreignField,
+      as,
+    });
   }
 
   protected async stage_insert(stage: QueryStage<"insert">) {
