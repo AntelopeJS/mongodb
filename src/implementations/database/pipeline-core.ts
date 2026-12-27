@@ -212,13 +212,16 @@ export class PipelineCore {
 
   /**
    * The cursor's next batch: the row it waits for, then every row the driver already holds, without
-   * fetching more. An empty batch means the cursor is exhausted, or was closed before its first row
+   * fetching more. A count or a sum of no row yields the 0 that `run` answers. An empty batch means the cursor is exhausted, or was closed before its first row
    * arrived. A read after a close that came later rejects.
    */
   public async readCursor(): Promise<CursorValue[]> {
+    const isFirstRead = !this.cursor;
     const row = await this.nextRow();
     if (row === null) {
-      return [];
+      const answersDefault =
+        isFirstRead && !this.isClosed && this.reductionDefault !== undefined;
+      return answersDefault ? [this.reductionDefault] : [];
     }
     const batch = [this.cursorValue(row)];
     for (const buffered of this.cursor?.readBufferedDocuments() ?? []) {

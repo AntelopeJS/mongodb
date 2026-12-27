@@ -138,14 +138,26 @@ async function openQuery(
   }
 }
 
-export async function ReadCursor(
-  reqId: number,
-  stages: QueryStage[],
-): Promise<CursorValue[]> {
+const WRITE_STAGES = new Set(["insert", "update", "replace", "delete"]);
+
+/** Refuses a write read as a cursor, which would open the rows it selects and never write. */
+function RefuseCursorWrite(stages: QueryStage[]) {
   assert(
     !stages.some((stage) => stage.stage === "atomicMutation"),
     "atomicMutation cannot be read as a cursor",
   );
+  const write = stages.find((stage) => WRITE_STAGES.has(stage.stage));
+  assert(
+    !write,
+    `The '${write?.stage}' stage writes, so it cannot be read through a cursor: use run()`,
+  );
+}
+
+export async function ReadCursor(
+  reqId: number,
+  stages: QueryStage[],
+): Promise<CursorValue[]> {
+  RefuseCursorWrite(stages);
   const query = await openQuery(reqId, stages);
   if (!query) {
     return [];
