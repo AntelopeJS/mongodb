@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import "@antelopejs/interface-database/batch";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { type ErpTables, NativeCount, RegisterErp } from "./erp";
@@ -54,6 +55,26 @@ describe("what an external collection refuses", () => {
         .run(),
     );
     expect(message).to.contain("atomicMutation").and.to.contain("customers");
+    expect(await NativeCount("customers", { name: "Customer 1" })).to.equal(
+      before,
+    );
+  });
+
+  it("refuses a batch, naming the collection, and writes nothing", async () => {
+    const before = await NativeCount("customers", { name: "Customer 1" });
+    const customer = erp
+      .instance()
+      .table("customers")
+      .get(CustomerId(1).toHexString());
+    const message = await Refusal(() =>
+      erp
+        .instance()
+        .batch([customer.update({ name: "Customer one" }), customer])
+        .run(),
+    );
+    expect(message)
+      .to.contain("A batch is not supported on")
+      .and.to.contain("customers");
     expect(await NativeCount("customers", { name: "Customer 1" })).to.equal(
       before,
     );

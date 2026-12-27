@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import type { Collection, Document } from "mongodb";
+import type { ClientSession, Collection, Document } from "mongodb";
 import { MongoInvalidArgumentError, MongoServerError } from "mongodb";
 import {
   ValidateAtomicMutation,
@@ -12,7 +12,7 @@ import type {
 } from "@antelopejs/interface-database/atomic";
 import { IsQueryStage } from "@antelopejs/interface-database/common";
 
-import { GetAtomicCollection } from "../../connection";
+import { GetAtomicCollection, GetCollection } from "../../connection";
 import { TypedWriteError } from "./indexes";
 import {
   collectionName,
@@ -87,8 +87,13 @@ function conditionFilter(mutation: AtomicMutation<Document>): Document {
   };
 }
 
+/**
+ * Runs one atomic mutation. In the transaction `session` holds, it goes through the client of that
+ * session, and a failure throws rather than answers `"unknown"`, so the transaction rolls back.
+ */
 export async function RunAtomicMutation(
   stages: QueryStage[],
+  session?: ClientSession,
 ): Promise<AtomicMutationOutcome> {
   const {
     schemaId,
@@ -98,13 +103,16 @@ export async function RunAtomicMutation(
   } = validateStages(stages);
   const [key, mutation] = stage.args;
   ValidateAtomicMutation(key, mutation, [INSTANCE_FIELD]);
-  const collection = GetAtomicCollection(collectionName(schemaId, tableName));
+  const name = collectionName(schemaId, tableName);
+  const collection = session
+    ? await GetCollection(name)
+    : GetAtomicCollection(name);
   const filter: Document = {
     _id: key,
     [INSTANCE_FIELD]: normalizeInstanceId(instance.options?.id),
     ...conditionFilter(mutation),
   };
-  return executeMutation(collection, filter, mutation).catch(
+  return executeMutation(collection, filter, mutation, session).catch(
     (error: unknown) => {
       throw TypedWriteError(schemaId, tableName, error);
     },
@@ -141,20 +149,23 @@ async function executeMutation(
   collection: Collection,
   filter: Document,
   mutation: AtomicMutation<Document>,
+  session?: ClientSession,
 ): Promise<AtomicMutationOutcome> {
+  const options = { ...ATOMIC_OPTIONS, session };
   try {
     if (mutation.type !== "update") {
-      const result = await collection.deleteOne(filter, ATOMIC_OPTIONS);
+      const result = await collection.deleteOne(filter, options);
       return acknowledgedOutcome(result.acknowledged, result.deletedCount);
     }
     const result = await collection.updateOne(
       filter,
       updatePipeline(mutation),
-      { ...ATOMIC_OPTIONS, upsert: false },
+      { ...options, upsert: false },
     );
     return acknowledgedOutcome(result.acknowledged, result.matchedCount);
   } catch (error) {
     if (
+      session ||
       error instanceof MongoInvalidArgumentError ||
       (error instanceof MongoServerError &&
         VALIDATION_ERROR_CODES.has(Number(error.code)))

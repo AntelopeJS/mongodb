@@ -143,7 +143,7 @@ The module does not report what other writers on the client's side change.
 
 Each of these fails with a message that names what was refused:
 
-- Writes to a collection without a usable `_id`, and `atomicMutation`.
+- Writes to a collection without a usable `_id`, `atomicMutation`, and `batch`.
 - `update` with an expression mapper (`update(row => ...)`).
 - `changes()`.
 - A `get` or `getAll` on an external collection inside a `map` over an array. Use a lookup or a join instead.

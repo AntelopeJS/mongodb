@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  '@antelopejs/interface-database': https://pkg.pr.new/@antelopejs/interface-database@66c6b66
+
 importers:
 
   .:
@@ -12,8 +15,8 @@ importers:
         specifier: ~0.5.1
         version: 0.5.5
       '@antelopejs/interface-database':
-        specifier: ~0.4.7
-        version: 0.4.7(@antelopejs/interface-core@0.5.5)
+        specifier: https://pkg.pr.new/@antelopejs/interface-database@66c6b66
+        version: https://pkg.pr.new/@antelopejs/interface-database@66c6b66(@antelopejs/interface-core@0.5.5)
       '@antelopejs/interface-database-catalog':
         specifier: ~0.1.1
         version: 0.1.2(@antelopejs/interface-core@0.5.5)
@@ -124,8 +127,10 @@ packages:
     peerDependencies:
       '@antelopejs/interface-core': ~0.5.0
 
-  '@antelopejs/interface-database@0.4.7':
-    resolution: {integrity: sha512-8iZvgoxDFxnogBk4UvriLQ3VtT59cQwNEqUbr7JxircNYfAPsGq8Fy94x5YSmYiBJO2Tsr5fsX0QvDiwswxwBA==}
+  '@antelopejs/interface-database@https://pkg.pr.new/@antelopejs/interface-database@66c6b66':
+    resolution: {integrity: sha512-WHte2n1nWnhpsjMROcWkklSIfiATj12lmJylslJUZaiLFM1p+OD4a/S3BmA/W9k63TxlvZ5Dziv8pp+lX0oCfA==, tarball: https://pkg.pr.new/@antelopejs/interface-database@66c6b66}
+    version: 0.0.0-pr.169.190.g66c6b66
+    engines: {node: '>=24'}
     peerDependencies:
       '@antelopejs/interface-core': ~0.5.1
 
@@ -2803,7 +2808,7 @@ snapshots:
     dependencies:
       '@antelopejs/interface-core': 0.5.5
 
-  '@antelopejs/interface-database@0.4.7(@antelopejs/interface-core@0.5.5)':
+  '@antelopejs/interface-database@https://pkg.pr.new/@antelopejs/interface-database@66c6b66(@antelopejs/interface-core@0.5.5)':
     dependencies:
       '@antelopejs/interface-core': 0.5.5
 
