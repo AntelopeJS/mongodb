@@ -110,10 +110,7 @@ export function normalizeInstanceId(
 }
 
 export function DefaultExpression(data: string | Document, def: any) {
-  if (def) {
-    return { $ifNull: [data, def] };
-  }
-  return data;
+  return def === undefined ? data : { $ifNull: [data, def] };
 }
 
 /**
@@ -161,7 +158,10 @@ export function DefaultConstant(
   data: string | Document,
   def: QueryStage<"key">["args"][1],
 ) {
-  return DefaultExpression(data, def && { $literal: def });
+  return DefaultExpression(
+    data,
+    def === undefined ? undefined : { $literal: def },
+  );
 }
 
 export function Temporary(name?: string) {

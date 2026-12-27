@@ -194,7 +194,9 @@ export class AggregationPipeline extends PipelineCore {
 
   protected async stage_default(stage: QueryStage<"default">) {
     const defaultValue: unknown =
-      stage.args[0] && (await DecodeLiteralValue(stage.args[0], this.context));
+      stage.args[0] === undefined
+        ? undefined
+        : await DecodeLiteralValue(stage.args[0], this.context);
     if (this.isChangeStream) {
       this.pipeline.push({
         $addFields: {

@@ -444,10 +444,7 @@ class Expression {
       !key.includes(".")
         ? `${this.value}.${key}`
         : { $getField: { field: key, input: this.value } };
-    if (def) {
-      return { $ifNull: [index, def] };
-    }
-    return index;
+    return def === undefined ? index : { $ifNull: [index, def] };
   }
   stage_obj_merge = "$mergeObjects";
   stage_obj_keys() {
