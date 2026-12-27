@@ -12,6 +12,8 @@ const TABLE = "tickets";
 const COLLECTION = collectionName(SCHEMA_ID, TABLE);
 const ROWS = 200;
 const POLL_MS = 10;
+const FAILED_COMMIT = "failIndexBuildOnCommit";
+const FAILED_COMMIT_TIMEOUT_MS = 10_000;
 
 const definition: SchemaDefinition = {
   [TABLE]: {
@@ -160,13 +162,20 @@ async function buildingIndexes(): Promise<string[]> {
   return indexes.filter((index) => index.building).map((index) => index.name);
 }
 
-async function abortIndexBuild() {
-  const aborted = (await connection.GetDatabase()).command({
-    dropIndexes: COLLECTION,
-    index: await buildingIndexes(),
+/** Lets the held build go on, then fails its commit, so the server aborts that build and no later one. */
+async function failIndexBuild() {
+  const { client } = await connection.GetDatabase();
+  const admin = client.db("admin");
+  const armed = await admin.command({
+    configureFailPoint: FAILED_COMMIT,
+    mode: { times: 1 },
   });
   await holdIndexBuilds("off");
-  await aborted;
+  await admin.command({
+    waitForFailPoint: FAILED_COMMIT,
+    timesEntered: Number(armed.count) + 1,
+    maxTimeMS: FAILED_COMMIT_TIMEOUT_MS,
+  });
 }
 
 /**
@@ -218,7 +227,7 @@ async function writeRows() {
 
 const BUILD_ENDS = [
   ["ends", () => holdIndexBuilds("off")],
-  ["fails", abortIndexBuild],
+  ["fails", failIndexBuild],
 ] as const;
 
 describe("a start on the indexes of the published version", () => {
