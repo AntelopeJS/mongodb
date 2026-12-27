@@ -5,6 +5,7 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import { GetIndex } from "./schema";
 import { ArrayLookup } from "./array-lookup";
+import { NestedStages } from "./index-hints";
 import { type GroupMapperField, SplitGroupFields } from "./group-field";
 import {
   type ArgumentProvider,
@@ -38,6 +39,8 @@ function buildRightStages(
 
 /** The stages that rewrite the root of a pipeline, including those that decode another stream into it. */
 export class AggregationPipeline extends PipelineCore {
+  /** The index to read the rows through, when MongoDB may pick a slower one. */
+  public hint?: Document;
   protected pendingUnset: string[] = [];
   private readonly readTable: TableReader;
 
@@ -112,7 +115,7 @@ export class AggregationPipeline extends PipelineCore {
         $lookup: {
           from: rightStream.collection,
           let: { [tmpRoot]: "$$ROOT" },
-          pipeline: rightStream.pipeline,
+          pipeline: NestedStages(rightStream),
           as: tmp,
         },
       });
@@ -259,7 +262,7 @@ export class AggregationPipeline extends PipelineCore {
     this.pipeline.push({
       $unionWith: {
         coll: rightStream.collection,
-        pipeline: rightStream.pipeline,
+        pipeline: NestedStages(rightStream),
       },
     });
   }

@@ -121,7 +121,7 @@ export function runShards(file: string, argv: string[], jobs: number): Promise<S
           stopAfter(message.index);
         }
       });
-      worker.on("error", (error) => fail(shard, error));
+      worker.on("error", (error: Error) => fail(shard, error));
       worker.on("exit", (code) => {
         if (code !== 0) {
           fail(shard, new Error(`a shard exited with code ${code}`));

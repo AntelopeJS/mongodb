@@ -8,12 +8,19 @@ import {
   SeedClientDatabase,
   WRITER_USER,
 } from "../test-external/fixture";
+import { LAUNCH_TIMEOUT_MS } from "./probe-servers";
 
 const MONGODB_VERSION = "8.0.8";
 const EXTERNAL_MODE = "external";
 const ROOT_USER = "root";
 const ROOT_PASSWORD = "root-password";
 const ADMIN_DATABASE = "admin";
+const INSTANCE_OPTIONS = [
+  {
+    args: ["--setParameter", "enableTestCommands=1"],
+    launchTimeout: LAUNCH_TIMEOUT_MS,
+  },
+];
 
 let mongod: MongoMemoryReplSet;
 
@@ -32,7 +39,7 @@ function WithAccount(
 
 async function ExternalConfig() {
   mongod = await MongoMemoryReplSet.create({
-    instanceOpts: [{ args: ["--setParameter", "enableTestCommands=1"] }],
+    instanceOpts: INSTANCE_OPTIONS,
     replSet: {
       count: 1,
       auth: {
@@ -58,7 +65,7 @@ async function ExternalConfig() {
 
 async function OwnedConfig() {
   mongod = await MongoMemoryReplSet.create({
-    instanceOpts: [{ args: ["--setParameter", "enableTestCommands=1"] }],
+    instanceOpts: INSTANCE_OPTIONS,
     replSet: { count: 1 },
     binary: { version: MONGODB_VERSION },
   });

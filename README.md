@@ -44,7 +44,7 @@ export default defineConfig({
       source: {
         type: "package",
         package: "@antelopejs/mongodb",
-        version: "~1.9.0",
+        version: "~1.10.0",
       },
       config: {
         url: "mongodb://localhost:27017/?replicaSet=rs0",
@@ -118,6 +118,15 @@ An instance that starts while another one builds the new indexes waits for them 
 
 Both versions can run on one database. The older version builds its own indexes again when it starts, and the next start of the later version drops them. After a permanent return to the older version, drop the indexes whose name ends with `__id` by hand.
 
+## When the server restarts
+
+A query can meet a connection that the server has just ended, as in a restart or a crash. What happens then depends on the query:
+
+- A read waits until the server is reachable, then runs again, once. It fails when the server stays away longer than the `serverSelectionTimeoutMS` of `options`, 30 seconds by default.
+- An insert waits and runs again in the same way on a replica set, unless `options` turns `retryWrites` off. The driver numbers it, so MongoDB applies it once.
+- A write that MongoDB cannot number, such as the `updateMany` behind `update` and the `deleteMany` behind `delete`, fails with a `MongoNetworkError` and is not sent again. An atomic mutation is not sent again either, and answers `unknown`.
+- A cursor that was open fails. So does a read in a transaction of the driver's client, which `withTransaction` of the driver runs again from the start.
+
 ## Documentation
 
 - [Database](https://interfaces.antelopejs.com/docs/database) documents the `@antelopejs/interface-database` contract that this module implements.
@@ -132,7 +141,7 @@ Both versions can run on one database. The older version builds its own indexes 
 | Package                                  | Supported                                                   | Tested with                                                 |
 | ---------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------- |
 | `@antelopejs/interface-core`             | `~0.5.1`                                                    | `0.5.5`                                                     |
-| `@antelopejs/interface-database`         | `https://pkg.pr.new/@antelopejs/interface-database@2f9abbb` | `https://pkg.pr.new/@antelopejs/interface-database@2f9abbb` |
+| `@antelopejs/interface-database`         | `https://pkg.pr.new/@antelopejs/interface-database@66c6b66` | `https://pkg.pr.new/@antelopejs/interface-database@66c6b66` |
 | `@antelopejs/interface-database-catalog` | `~0.1.1`                                                    | `0.1.2`                                                     |
 | `@antelopejs/interface-mongodb`          | `~0.0.9`                                                    | `0.0.9`                                                     |
 
@@ -167,6 +176,7 @@ This package belongs to [AntelopeJS](https://github.com/AntelopeJS/antelopejs), 
 | API          | [`interface-api`](https://github.com/AntelopeJS/interface-api) · [`interface-api-util`](https://github.com/AntelopeJS/interface-api-util) · [`interface-data-api`](https://github.com/AntelopeJS/interface-data-api)                                                                                                                                                                                                       | [`api`](https://github.com/AntelopeJS/api)                                                                                                                                                                                                          |
 | Auth         | [`interface-auth`](https://github.com/AntelopeJS/interface-auth)                                                                                                                                                                                                                                                                                                                                                           | [`auth-jwt`](https://github.com/AntelopeJS/auth-jwt)                                                                                                                                                                                                |
 | Database     | [`interface-database`](https://github.com/AntelopeJS/interface-database) · [`interface-database-decorators`](https://github.com/AntelopeJS/interface-database-decorators) · [`interface-database-catalog`](https://github.com/AntelopeJS/interface-database-catalog) · [`interface-mongodb`](https://github.com/AntelopeJS/interface-mongodb) · [`interface-rethinkdb`](https://github.com/AntelopeJS/interface-rethinkdb) | [`postgres`](https://github.com/AntelopeJS/postgres) · [`mysql`](https://github.com/AntelopeJS/mysql) · **`mongodb`** · [`rethinkdb`](https://github.com/AntelopeJS/rethinkdb)                                                                      |
+| Event store  | [`interface-event-store`](https://github.com/AntelopeJS/interface-event-store)                                                                                                                                                                                                                                                                                                                                             | [`event-store-database`](https://github.com/AntelopeJS/event-store-database) · [`clickhouse`](https://github.com/AntelopeJS/clickhouse)                                                                                                             |
 | Redis        | [`interface-redis`](https://github.com/AntelopeJS/interface-redis) · [`interface-redis-scheduler`](https://github.com/AntelopeJS/interface-redis-scheduler)                                                                                                                                                                                                                                                                | [`redis`](https://github.com/AntelopeJS/redis)                                                                                                                                                                                                      |
 | Email        | [`interface-email`](https://github.com/AntelopeJS/interface-email)                                                                                                                                                                                                                                                                                                                                                         | [`nodemailer`](https://github.com/AntelopeJS/nodemailer) · [`brevo`](https://github.com/AntelopeJS/brevo)                                                                                                                                           |
 | File storage | [`interface-file-storage`](https://github.com/AntelopeJS/interface-file-storage)                                                                                                                                                                                                                                                                                                                                           | [`file-storage-local`](https://github.com/AntelopeJS/file-storage-local) · [`file-storage-s3`](https://github.com/AntelopeJS/file-storage-s3)                                                                                                       |
@@ -182,5 +192,5 @@ This package belongs to [AntelopeJS](https://github.com/AntelopeJS/antelopejs), 
 
 <!-- antelopejs-docs-node:start -->
 
-This package requires Node.js `>=20.19.0`.
+This package requires Node.js `>=24`.
 <!-- antelopejs-docs-node:end -->

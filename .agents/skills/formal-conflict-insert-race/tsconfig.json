@@ -11,5 +11,5 @@
     "sourceMap": false,
     "incremental": false
   },
-  "include": ["*.ts", "*.mjs"]
+  "include": ["*.ts", "*.mjs", "../../../src/driver-connection.d.ts"]
 }

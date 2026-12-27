@@ -17,7 +17,8 @@ import { ExternalTarget, PredicateAfterRows } from "./external-selection";
 import { ExternalStages } from "./external-stages";
 import { RunExternalWrite } from "./external-writes";
 import { UpsertAll } from "./conflict-upsert";
-import { ID_HINT, ScanHint } from "./index-hints";
+import { CountOnKeys, RangeBounds } from "./index-bounds";
+import { ID_HINT, SearchHint } from "./index-hints";
 import {
   buildInitialPipeline,
   type InstanceContext,
@@ -88,8 +89,6 @@ export class SelectionQuery extends AggregationPipeline {
   private updateLookupFields: string[] = [];
   private _conflictMode?: "update" | "replace";
   private constantGetKey: unknown;
-  /** The index to read the rows through, when MongoDB may pick a slower one. */
-  public hint?: Document;
   private readonly instance: InstanceContext;
   public readonly instanceId: string | typeof CROSS_INSTANCE | undefined;
   /** The stages of a read on an external instance's collection; undefined on an owned instance. */
@@ -165,11 +164,9 @@ export class SelectionQuery extends AggregationPipeline {
     }
     const collection = await GetCollection(this.collection);
     const documents = this.prepareInsertDocuments();
-    const conflictMode = this._conflictMode;
+    const { session, _conflictMode: conflictMode } = this;
     if (!conflictMode) {
-      const res = await collection.insertMany(documents, {
-        session: this.session,
-      });
+      const res = await collection.insertMany(documents, { session });
       return Object.values(res.insertedIds);
     }
     return this.insertWithConflict(collection, documents, conflictMode);
@@ -283,7 +280,8 @@ export class SelectionQuery extends AggregationPipeline {
   }
 
   protected override async readOptions(collection: Collection) {
-    const hint = this.hint ?? (await ScanHint(collection, this, this.instance));
+    const hint =
+      this.hint ?? (await SearchHint(collection, this, this.instance));
     return { ...(await super.readOptions(collection)), hint };
   }
 
@@ -390,14 +388,16 @@ export class SelectionQuery extends AggregationPipeline {
     assert(this.resultType === "table");
     this.resultType = "selection";
     const index = this.resolveQueriedIndex(stage.options?.index);
-    if (this.external?.between(SingleIndexField(index), stage)) {
+    const field = SingleIndexField(index);
+    if (this.external?.between(field, stage)) {
       return;
     }
-    const indexVar = `$${SingleIndexField(index)}`;
+    const indexVar = `$${field}`;
     const low = await DecodeValue(stage.args[0], this.context);
     const high = await DecodeValue(stage.args[1], this.context);
     this.pipeline.push({
       $match: {
+        ...(index.definition && RangeBounds(field, ...stage.args)),
         $expr: { $and: [{ $gte: [indexVar, low] }, { $lt: [indexVar, high] }] },
       },
     });
@@ -428,6 +428,10 @@ export class SelectionQuery extends AggregationPipeline {
       ResolveIndex(this.schemaId, this.tableName, stage.options.index).fields,
     );
     return super.stage_orderBy(stage);
+  }
+
+  protected override rowCount(): Document {
+    return CountOnKeys(this.pipeline) ?? super.rowCount();
   }
 
   protected override stage_count(stage: QueryStage<"count">) {

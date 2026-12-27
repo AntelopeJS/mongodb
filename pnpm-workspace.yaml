@@ -7,4 +7,4 @@ minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   - "@antelopejs/*"
 overrides:
-  "@antelopejs/interface-database": "https://pkg.pr.new/@antelopejs/interface-database@2f9abbb"
+  "@antelopejs/interface-database": "https://pkg.pr.new/@antelopejs/interface-database@66c6b66"

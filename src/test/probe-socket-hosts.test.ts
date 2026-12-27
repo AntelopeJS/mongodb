@@ -11,6 +11,7 @@ import { MongoMemoryServer } from "mongodb-memory-server-core";
 import { probe } from "../probe";
 import {
   ClosedPort,
+  LAUNCH_TIMEOUT_MS,
   StartSilentSocket,
   StartSocketRelay,
 } from "./probe-servers";
@@ -51,6 +52,7 @@ posixDescribe("probing a socket file named as a host", function () {
   before(async function () {
     this.timeout(START_TIMEOUT_MS);
     server = await MongoMemoryServer.create({
+      instance: { launchTimeout: LAUNCH_TIMEOUT_MS },
       binary: { version: MONGODB_VERSION },
     });
     directory = await mkdtemp(path.join(os.tmpdir(), "probe-sockets-"));
@@ -65,6 +67,9 @@ posixDescribe("probing a socket file named as a host", function () {
 
   after(async function () {
     this.timeout(START_TIMEOUT_MS);
+    if (!server) {
+      return;
+    }
     await Promise.all(closers.map((close) => close()));
     await chmod(at("locked"), UNLOCKED);
     await rm(directory, { recursive: true, force: true });
