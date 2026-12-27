@@ -187,6 +187,26 @@ export type DecodedOperand =
   | Document
   | DecodedOperand[];
 
+const INT32_RANGE = 2 ** 32;
+
+/** `value`, or the unsigned number the 32 bits of a negative one hold, as `>>>` reads it. */
+export function UnsignedInt32(value: DecodedOperand): Document {
+  const number = Temporary();
+  const low = { $add: [{ $mod: [`$$${number}`, INT32_RANGE] }, INT32_RANGE] };
+  return {
+    $let: {
+      vars: { [number]: value },
+      in: {
+        $cond: [
+          { $lt: [`$$${number}`, 0] },
+          { $mod: [low, INT32_RANGE] },
+          `$$${number}`,
+        ],
+      },
+    },
+  };
+}
+
 /** Decodes a subquery read in `scope`, the context that holds the arguments bound where it is read. */
 export type ArgumentProvider = (
   subQuery: QueryStage[],

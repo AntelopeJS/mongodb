@@ -31,6 +31,7 @@ import {
   NamesField,
   RecordExpression,
   Temporary,
+  UnsignedInt32,
 } from "./utils";
 
 const FIELD_PATH_PREFIX = "$";
@@ -347,11 +348,11 @@ class Expression {
     };
   }
   stage_bit_rshift(shift: DecodedOperand) {
-    return {
-      $floor: {
-        $divide: [this.value, { $pow: [2, shift] }],
-      },
-    };
+    const { options } = this.stageNamed("bit_rshift");
+    const shifted = options?.preserveSign
+      ? this.value
+      : UnsignedInt32(this.value);
+    return { $floor: { $divide: [shifted, { $pow: [2, shift] }] } };
   }
 
   stage_cmp_gt = "$gt";
