@@ -319,6 +319,24 @@ describe("inserting into an external collection", () => {
     );
   });
 
+  it("upserts a document that holds its _id alone", async () => {
+    const known = OrderId(15);
+    const before = await Stored("orders", known);
+    const added = new ObjectId();
+    const keys = [added.toHexString(), known.toHexString()];
+    const ids = await Table("orders")
+      .insert(
+        keys.map((_id) => ({ _id })),
+        { conflict: "update" },
+      )
+      .run();
+    const stored = await Stored("orders", added);
+    await Table("orders").get(added.toHexString()).delete().run();
+    expect(ids).to.deep.equal(keys);
+    expect(stored).to.deep.equal({ _id: added });
+    expect(await Stored("orders", known)).to.deep.equal(before);
+  });
+
   it("writes a whole number as a double into a field of ints and doubles, which ints would not hold", async () => {
     const [id] = await Table("customers")
       .insert({ name: "Scored", score: 4 })

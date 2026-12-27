@@ -20,6 +20,7 @@ import {
   type BsonDocument,
   type BsonValue,
   ConstantKind,
+  ExactLong,
   KeyText,
   KeyValues,
   ReadExpression,
@@ -54,7 +55,7 @@ const ID_FIELD = "_id";
 const DROPPED_KEYS = new Set(["_instance"]);
 const INT32_MAX = 2 ** 31 - 1;
 const INT32_MIN = -(2 ** 31);
-const DECIMAL_TEXT = /^-?\d+(\.\d+)?$/;
+const DECIMAL_TEXT = /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i;
 const GENERATED_KEYS = new Map<string, () => BsonValue>([
   ["objectId", () => new ObjectId()],
   ["uuid", () => new UUID()],
@@ -85,9 +86,15 @@ const EXPECTED = new Map<WriteType, string>([
   ["uuid", "expects a UUID"],
   ["string", "expects a string"],
   ["int", "expects an integer between -2^31 and 2^31-1"],
-  ["long", "expects an integer within the safe range, or its text"],
+  [
+    "long",
+    "expects an integer within the safe range, or the text of a 64-bit one",
+  ],
   ["double", "expects a finite number"],
-  ["decimal", "expects a finite number, or its decimal text"],
+  [
+    "decimal",
+    "expects a finite number, or a decimal text of at most 34 digits",
+  ],
   ["date", "expects a date"],
   ["bool", "expects a boolean"],
 ]);
@@ -113,7 +120,7 @@ function LongOf(value: BsonValue): Long | undefined {
   }
   const text = TextOf(value);
   return text !== undefined && /^-?\d+$/.test(text)
-    ? Long.fromString(text)
+    ? ExactLong(text)
     : undefined;
 }
 
@@ -123,9 +130,14 @@ function DecimalOf(value: BsonValue): Decimal128 | undefined {
     number !== undefined && Number.isFinite(number)
       ? String(number)
       : TextOf(value);
-  return text !== undefined && DECIMAL_TEXT.test(text)
-    ? Decimal128.fromString(text)
-    : undefined;
+  if (text === undefined || !DECIMAL_TEXT.test(text)) {
+    return undefined;
+  }
+  try {
+    return Decimal128.fromString(text);
+  } catch {
+    return undefined;
+  }
 }
 
 const WRITERS: Record<WriteType, (value: BsonValue) => BsonValue | undefined> =

@@ -8,6 +8,7 @@ import { GetDatabase } from "../../connection";
 import type { ExternalCollection, KeyClass } from "./external-descriptor";
 import { ExternalWriteFailure, InvalidValues } from "./external-errors";
 import {
+  type ExternalPayload,
   NewKey,
   SplitPayload,
   type UnconvertedValue,
@@ -123,6 +124,12 @@ function UpdatePipeline(fields: Document, removed: string[]): Document[] {
   return stages;
 }
 
+/** The update of an upsert. One that writes no field still inserts a missing document, with its `_id` alone. */
+function UpsertStages({ key, fields, removed }: ExternalPayload) {
+  const stages = UpdatePipeline(fields, removed);
+  return stages.length > 0 ? stages : { $setOnInsert: { _id: key } };
+}
+
 async function Insert(
   collection: ExternalCollection,
   native: NativeCollection,
@@ -155,7 +162,7 @@ async function Insert(
       prepared.map((payload) => ({
         updateOne: {
           filter: KeyFilter(payload.key),
-          update: UpdatePipeline(payload.fields, payload.removed),
+          update: UpsertStages(payload),
           upsert: true,
         },
       })),

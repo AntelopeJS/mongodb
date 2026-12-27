@@ -67,14 +67,24 @@ const ELEMENT = "element";
 const CANONICAL = { relaxed: false };
 const STRING_NATIVE = new Set(["string", "objectId", "uuid"]);
 
+/** The Long an integer's text spells, or undefined past 64 bits, where `Long.fromString` wraps around. */
+export function ExactLong(text: string): Long | undefined {
+  const integer = BigInt(text);
+  return BigInt.asIntN(64, integer) === integer
+    ? Long.fromBigInt(integer)
+    : undefined;
+}
+
+/** The number a key's text spells. An integer past 64 bits is one only as the text of a double. */
 function ParseNumberKey(text: string): KeyValue | undefined {
   if (!NUMBER_TEXT.test(text)) {
     return undefined;
   }
   const number = Number(text);
-  const isExactInteger =
-    INTEGER_TEXT.test(text) && !Number.isSafeInteger(number);
-  return isExactInteger ? Long.fromString(text) : number;
+  if (!INTEGER_TEXT.test(text) || Number.isSafeInteger(number)) {
+    return number;
+  }
+  return ExactLong(text) ?? (String(number) === text ? number : undefined);
 }
 
 function ParseDateKey(text: string): KeyValue | undefined {
