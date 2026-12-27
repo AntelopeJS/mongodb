@@ -12,7 +12,11 @@ import { IsExternal } from "../../config";
 import { GetCollection } from "../../connection";
 import { SchemaInitialized } from "../../schema-initialization";
 import { TimeLimit } from "./external-probe";
-import { RenderOutput } from "./external-read";
+import {
+  type BsonDocument,
+  type BsonValue,
+  RenderOutput,
+} from "./external-read";
 import { ExternalTarget } from "./external-selection";
 import { ExternalStages, MatchExternalRows } from "./external-stages";
 import { RunExternalWrite } from "./external-writes";
@@ -25,7 +29,7 @@ import {
   resolveInstanceContext,
 } from "./instance-scope";
 import { AggregationPipeline } from "./pipeline";
-import type { CursorValue, QueryAnswer } from "./pipeline-core";
+import type { QueryAnswer } from "./pipeline-core";
 import {
   DecodeFunction,
   DecodeLiteralValue,
@@ -37,6 +41,7 @@ import {
   ResolveIndex,
   type ResolvedIndex,
   SingleIndexField,
+  ToKeyTuples,
   TypedWriteError,
 } from "./indexes";
 import { FetchFarPage, SortsWithoutId } from "./table-sort";
@@ -48,7 +53,6 @@ import {
 } from "./table-writes";
 import {
   collectionName,
-  type DecodedOperand,
   DecodingContext,
   INSTANCE_FIELD,
   PRIMARY_KEY,
@@ -58,24 +62,6 @@ import {
 const SINGLE_FIELD = 1;
 const SINGLE_KEY = 1;
 const NO_KEYS_FILTER = { _id: { $in: [] } };
-
-function toKeyTuples(
-  index: ResolvedIndex,
-  decodedKeys: DecodedOperand,
-): unknown[][] {
-  const keys = Array.isArray(decodedKeys) ? decodedKeys : [decodedKeys];
-  const isSingleTuple =
-    keys.length > 0 && keys.every((key) => !Array.isArray(key));
-  const tuples = isSingleTuple ? [keys] : keys;
-  const { fields } = index;
-  return tuples.map((key): unknown[] => {
-    assert(
-      Array.isArray(key) && key.length === fields.length,
-      `Index "${index.indexId}" takes keys of ${fields.length} values ([${fields.join(", ")}])`,
-    );
-    return key;
-  });
-}
 
 function identityFilter(doc: Document): Document {
   const id: unknown = doc._id;
@@ -164,6 +150,9 @@ export class SelectionQuery extends AggregationPipeline {
     }
     const collection = await GetCollection(this.collection);
     const documents = this.prepareInsertDocuments();
+    if (documents.length === 0) {
+      return [];
+    }
     const conflictMode = this._conflictMode;
     if (!conflictMode) {
       const res = await collection.insertMany(documents);
@@ -254,7 +243,7 @@ export class SelectionQuery extends AggregationPipeline {
     return DeleteRows(await GetCollection(this.collection), this);
   }
 
-  public async run(): Promise<QueryAnswer> {
+  public override async run(): Promise<QueryAnswer> {
     const RUNNERS = new Map<string, () => Promise<QueryAnswer>>([
       ["insert", () => this.insert()],
       ["update", () => this.update()],
@@ -275,8 +264,7 @@ export class SelectionQuery extends AggregationPipeline {
         throw TypedWriteError(this.schemaId, this.tableName, error);
       });
     }
-    const result = await this.readRows();
-    return this.external ? RenderOutput(result) : result;
+    return super.run();
   }
 
   protected override async readOptions(collection: Collection) {
@@ -285,10 +273,9 @@ export class SelectionQuery extends AggregationPipeline {
     return { ...this.options, hint };
   }
 
-  protected override cursorValue(row: Document): CursorValue {
-    return this.external
-      ? RenderOutput(this.rowValue(row))
-      : super.cursorValue(row);
+  protected override rowValue(row: BsonDocument): BsonValue {
+    const value = super.rowValue(row);
+    return this.external ? RenderOutput(value) : value;
   }
 
   public override async addStages(stages: QueryStage[]) {
@@ -334,7 +321,7 @@ export class SelectionQuery extends AggregationPipeline {
       const keys = isConstant
         ? rawValue
         : await DecodeValue(rawValue, this.context);
-      const tuples = toKeyTuples(index, keys);
+      const tuples = ToKeyTuples(index, keys);
       this.matchRows((path) =>
         this.compoundKeysFilter(index.fields.map(path), tuples, isConstant),
       );

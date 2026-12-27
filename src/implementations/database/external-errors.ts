@@ -59,7 +59,7 @@ const VALIDATION_CODE = 121;
 const UNAUTHORIZED_CODE = 13;
 const PRIMARY_INDEX = "_id_";
 const PRIMARY_KEY = "_id";
-const DUPLICATE_INDEX_PATTERN = / index: (\S+) dup key/;
+const DUPLICATE_INDEX_PATTERN = / index: (.+?) dup key/;
 
 /** What a refusal says, from the server error or, for a bulk write, its first write error. */
 interface ServerFailure {

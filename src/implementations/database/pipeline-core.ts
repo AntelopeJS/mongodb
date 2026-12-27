@@ -6,7 +6,10 @@ import {
   type Document,
   MongoServerError,
 } from "mongodb";
-import type { QueryStage } from "@antelopejs/interface-database/common";
+import type {
+  QueryStage,
+  QueryValue,
+} from "@antelopejs/interface-database/common";
 
 import {
   type ResolvedIndex,
@@ -69,10 +72,13 @@ export interface PipelineSource {
  * What a query answers: the server's rows, one value of them or a count, or the ids an insert wrote,
  * which are the caller's own values.
  */
-export type QueryAnswer = BsonValue | unknown[];
+export type QueryAnswer = QueryValue | BsonValue | unknown[];
 
 /** What a cursor yields for one row: the row's value, or its change event on a change stream. */
-export type CursorValue = BsonValue | ReturnType<typeof ToChangeEvent>;
+export type CursorValue =
+  | QueryValue
+  | BsonValue
+  | ReturnType<typeof ToChangeEvent>;
 
 interface SortStage {
   $sort: Record<string, number>;
@@ -121,6 +127,9 @@ export class PipelineCore {
   public singleElement = false;
 
   public reductionDefault?: number;
+
+  /** What a default set on the one row of this query answers when there is no row. */
+  protected rowDefault?: QueryValue;
 
   /**
    * MongoDB does not support values other than objects at the root of aggregation pipelines
@@ -172,7 +181,8 @@ export class PipelineCore {
   }
 
   public async run(): Promise<QueryAnswer> {
-    return this.readRows();
+    const answer = await this.readRows();
+    return answer === undefined ? this.emptyAnswer() : answer;
   }
 
   /** The value a row of the pipeline holds: its wrapped field, `null` when the row lacks it, or the whole row. */
@@ -183,6 +193,11 @@ export class PipelineCore {
     return Object.hasOwn(row, this.wrappedObject)
       ? (row[this.wrappedObject] ?? null)
       : null;
+  }
+
+  /** What a query for one value answers when its pipeline yields no row. */
+  protected emptyAnswer() {
+    return this.reductionDefault ?? this.rowDefault;
   }
 
   /** The options of the `aggregate` that reads the pipeline's rows. */
@@ -208,7 +223,7 @@ export class PipelineCore {
     });
   }
 
-  /** The values of the pipeline's rows, or its one element. */
+  /** The values of the pipeline's rows, or its one element, undefined when no row holds it. */
   protected async readRows(): Promise<BsonValue> {
     const collection = await GetCollection(this.collection);
     const rows = await this.readWithOptions(collection, (options) =>
@@ -219,7 +234,7 @@ export class PipelineCore {
       result.push(this.rowValue(element));
     }
     if (this.singleElement) {
-      return result.length > 0 ? result[0] : this.reductionDefault;
+      return result[0];
     }
     return result;
   }
@@ -241,16 +256,17 @@ export class PipelineCore {
 
   /**
    * The cursor's next batch: the row it waits for, then every row the driver already holds, without
-   * fetching more. A count or a sum of no row yields the 0 that `run` answers. An empty batch means the cursor is exhausted, or was closed before its first row
-   * arrived. A read after a close that came later rejects.
+   * fetching more. A query for one value that meets no row yields the default that `run` answers. An
+   * empty batch means the cursor is exhausted, or was closed before its first row arrived. A read
+   * after a close that came later rejects.
    */
   public async readCursor(): Promise<CursorValue[]> {
     const isFirstRead = !this.cursor;
     const row = await this.nextRow();
     if (row === null) {
       const answersDefault =
-        isFirstRead && !this.isClosed && this.reductionDefault !== undefined;
-      return answersDefault ? [this.reductionDefault] : [];
+        isFirstRead && !this.isClosed && this.emptyAnswer() !== undefined;
+      return answersDefault ? [this.emptyAnswer()] : [];
     }
     const batch = [this.cursorValue(row)];
     for (const buffered of this.cursor?.readBufferedDocuments() ?? []) {

@@ -1,7 +1,11 @@
 import assert from "node:assert";
 import type { Document } from "mongodb";
 import { IsValueProxy } from "@antelopejs/interface-database";
-import type { QueryStage } from "@antelopejs/interface-database/common";
+import {
+  IsQueryStage,
+  type QueryStage,
+  type QueryValue,
+} from "@antelopejs/interface-database/common";
 
 import { GetIndex } from "./schema";
 import { ArrayLookup } from "./array-lookup";
@@ -20,7 +24,13 @@ import {
   ReadField,
   Temporary,
 } from "./utils";
-import { DecodeFunction, DecodeLiteralValue, DecodeValue } from "./expression";
+import {
+  DecodeFunction,
+  DecodeLiteralValue,
+  DecodeValue,
+  IsConstantValue,
+  isPlainObject,
+} from "./expression";
 import { PipelineCore, type PipelineSource } from "./pipeline-core";
 
 /** Decodes a subquery into the pipeline of the table it reads, or undefined when it reads none. */
@@ -138,7 +148,8 @@ export class AggregationPipeline extends PipelineCore {
       const resultField = rightStream.valueIn(tmp);
       if (rightStream.singleElement) {
         const first = { $first: resultField };
-        return { $ifNull: [first, null] };
+        const none = rightStream.emptyAnswer() ?? null;
+        return { $ifNull: [first, none === null ? null : { $literal: none }] };
       }
       return resultField;
     };
@@ -156,10 +167,29 @@ export class AggregationPipeline extends PipelineCore {
           this.currentSort = undefined;
         }
         await callback.apply(this, [stage]);
+        this.rowDefault = this.defaultAfter(stage);
       }
     } finally {
       this.context.subquery = oldSubquery;
     }
+  }
+
+  /** The default of a missing row once `stage` has run: only a field of a constant one is known without the row. */
+  private defaultAfter(stage: QueryStage): QueryValue {
+    if (!this.singleElement) {
+      return undefined;
+    }
+    if (IsQueryStage(stage, "default")) {
+      const [value] = stage.args;
+      return this.rowDefault ?? (IsConstantValue(value) ? value : undefined);
+    }
+    if (!IsQueryStage(stage, "key")) {
+      return undefined;
+    }
+    const [name, fallback] = stage.args;
+    const row = this.rowDefault;
+    const field = isPlainObject(row) && isString(name) ? row[name] : undefined;
+    return field ?? fallback;
   }
 
   /** Writes `val` as the row's value. */

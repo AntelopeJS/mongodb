@@ -130,6 +130,9 @@ async function Insert(
   conflict?: ConflictMode,
 ): Promise<string[]> {
   const key = KeyClassOf(collection);
+  if (values.length === 0) {
+    return [];
+  }
   const mode: WriteMode = conflict ?? "insert";
   const prepared = values.map((value) => {
     const payload = SplitPayload(collection, mode, value);
@@ -147,7 +150,7 @@ async function Insert(
       ...payload.fields,
     }));
     await native.insertMany(documents, { ordered: true, ...TimeLimit() });
-  } else if (prepared.length > 0) {
+  } else {
     await native.bulkWrite(
       prepared.map((payload) => ({
         updateOne: {

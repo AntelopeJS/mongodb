@@ -51,7 +51,7 @@ type StageHandler = (
   ...operands: DecodedOperand[]
 ) => DecodedOperand | Promise<DecodedOperand>;
 
-function isPlainObject(value: QueryValue): value is QueryRecord {
+export function isPlainObject(value: QueryValue): value is QueryRecord {
   return (
     value !== null &&
     typeof value === "object" &&
