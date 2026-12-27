@@ -5,14 +5,19 @@ import { DuplicateKeyError } from "@antelopejs/interface-database";
 import type { IndexDefinition } from "@antelopejs/interface-database/schema";
 
 import { FindIndex } from "./schema";
-import { INSTANCE_INDEX_SUFFIX, isDocument, PRIMARY_KEY } from "./utils";
+import {
+  type DecodedOperand,
+  INSTANCE_INDEX_SUFFIX,
+  isDocument,
+  PRIMARY_KEY,
+} from "./utils";
 
 const SINGLE_FIELD = 1;
 const DUPLICATE_KEY_CODE = 11000;
 /** MongoDB's name for the primary key index of every collection. */
 const PRIMARY_KEY_INDEX = "_id_";
 /** Where MongoDB names the refused index in an E11000 message. */
-const DUPLICATE_INDEX_PATTERN = / index: (\S+) dup key/;
+const DUPLICATE_INDEX_PATTERN = / index: (.+?) dup key/;
 
 const warnedIndexes = new WeakSet<IndexDefinition>();
 
@@ -49,6 +54,25 @@ export function SingleIndexField(index: ResolvedIndex): string {
     `Index "${index.indexId}" spans ${index.fields.length} fields, but this operation needs a single-field index`,
   );
   return index.fields[0];
+}
+
+/** The keys of a compound index as a list of tuples, each with one value per field. */
+export function ToKeyTuples(
+  index: ResolvedIndex,
+  decodedKeys: DecodedOperand,
+): unknown[][] {
+  const keys = Array.isArray(decodedKeys) ? decodedKeys : [decodedKeys];
+  const isSingleTuple =
+    keys.length > 0 && keys.every((key) => !Array.isArray(key));
+  const tuples = isSingleTuple ? [keys] : keys;
+  const { fields } = index;
+  return tuples.map((key): unknown[] => {
+    assert(
+      Array.isArray(key) && key.length === fields.length,
+      `Index "${index.indexId}" takes keys of ${fields.length} values ([${fields.join(", ")}])`,
+    );
+    return key;
+  });
 }
 
 /**

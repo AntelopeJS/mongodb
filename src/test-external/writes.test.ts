@@ -374,7 +374,7 @@ describe("what an external write refuses", () => {
     expect(error.message).to.contain("'address'").and.to.contain("read-only");
   });
 
-  it("refuses a malformed ObjectId and a fraction for a Long before anything is sent", async () => {
+  it("refuses a malformed ObjectId before anything is sent", async () => {
     const writesBefore = await WritesTo("orders");
     const error = await Refusal(() =>
       Table("orders")

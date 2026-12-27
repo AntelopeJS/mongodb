@@ -7,6 +7,13 @@ import {
 } from "mongodb";
 
 const DUPLICATE_KEY_CODE = 11000;
+const TOOL_ERROR = 2;
+
+/** Ends the check as "could not run": thrown to the writer, the gap would read as a refusal of the code. */
+function stop(message: string): never {
+  console.error(message);
+  process.exit(TOOL_ERROR);
+}
 
 /** The instance the writers of a scenario insert into. */
 export const OWN = "tenant";
@@ -128,7 +135,7 @@ function mergedLiteral(update: Document | Document[]): Row {
   const merged: unknown = isReplaceStage(stage) ? stage.$replaceWith.$mergeObjects : undefined;
   const literal: unknown = Array.isArray(merged) ? merged[1] : undefined;
   if (!isLiteralOf(literal)) {
-    throw new Error(`unsupported update pipeline: ${JSON.stringify(update)}`);
+    return stop(`unsupported update pipeline: ${JSON.stringify(update)}`);
   }
   return literal.$literal;
 }
@@ -137,7 +144,7 @@ function mergedLiteral(update: Document | Document[]): Row {
 function equalities(filter: Document): Row {
   const row: unknown = filter;
   if (!isRow(row) || !("_id" in row)) {
-    throw new Error(`unsupported upsert filter: ${JSON.stringify(filter)}`);
+    return stop(`unsupported upsert filter: ${JSON.stringify(filter)}`);
   }
   return row;
 }
@@ -153,7 +160,7 @@ function parse(operation: AnyBulkWriteOperation): Upsert {
     const row = { ...replacement };
     return { filter: equalities(filter), make: () => (isRow(row) ? row : {}) };
   }
-  throw new Error(`unsupported operation: ${JSON.stringify(operation)}`);
+  return stop(`unsupported operation: ${JSON.stringify(operation)}`);
 }
 
 function isBulkWriteError(value: unknown): value is MongoBulkWriteError {

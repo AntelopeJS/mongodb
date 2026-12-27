@@ -6,7 +6,10 @@ import {
   type Document,
   MongoServerError,
 } from "mongodb";
-import type { QueryStage } from "@antelopejs/interface-database/common";
+import type {
+  QueryStage,
+  QueryValue,
+} from "@antelopejs/interface-database/common";
 
 import {
   type ResolvedIndex,
@@ -24,6 +27,35 @@ import { DecodeFunction, DecodeValue } from "./expression";
 /** MongoDB reads no row for the empty `$in`, and every row for the false `$expr` alone. */
 const NO_ROWS_FILTER = { [PRIMARY_KEY]: { $in: [] }, $expr: false };
 
+const DOCUMENT_AFTER = "fullDocument";
+const DOCUMENT_BEFORE = "fullDocumentBeforeChange";
+
+/** The events with a document after the change. MongoDB looks up the one of an update, and answers `null` once the row is gone. */
+const HAS_DOCUMENT_AFTER = {
+  $or: [
+    { operationType: { $in: ["insert", "replace"] } },
+    { [DOCUMENT_AFTER]: { $ne: null } },
+  ],
+};
+const HAS_DOCUMENT_BEFORE = {
+  operationType: { $in: ["update", "replace", "delete"] },
+};
+
+/**
+ * The `$match` of the change events whose document passes a filter after the change or before it, so
+ * a feed also delivers the delete of a selected row and the change that takes it out.
+ */
+function EitherImage(after: Document, before: Document): Document {
+  return {
+    $match: {
+      $or: [
+        { $and: [HAS_DOCUMENT_AFTER, after] },
+        { $and: [HAS_DOCUMENT_BEFORE, before] },
+      ],
+    },
+  };
+}
+
 /** What a pipeline reads: its table and collection, the stages it starts from, and the context it decodes in. */
 export interface PipelineSource {
   schemaId: string;
@@ -40,10 +72,13 @@ export interface PipelineSource {
  * What a query answers: the server's rows, one value of them or a count, or the ids an insert wrote,
  * which are the caller's own values.
  */
-export type QueryAnswer = BsonValue | unknown[];
+export type QueryAnswer = QueryValue | BsonValue | unknown[];
 
 /** What a cursor yields for one row: the row's value, or its change event on a change stream. */
-export type CursorValue = BsonValue | ReturnType<typeof ToChangeEvent>;
+export type CursorValue =
+  | QueryValue
+  | BsonValue
+  | ReturnType<typeof ToChangeEvent>;
 
 interface SortStage {
   $sort: Record<string, number>;
@@ -92,6 +127,9 @@ export class PipelineCore {
   public singleElement = false;
 
   public reductionDefault?: number;
+
+  /** What a default set on the one row of this query answers when there is no row. */
+  protected rowDefault?: QueryValue;
 
   /**
    * MongoDB does not support values other than objects at the root of aggregation pipelines
@@ -143,7 +181,8 @@ export class PipelineCore {
   }
 
   public async run(): Promise<QueryAnswer> {
-    return this.readRows();
+    const answer = await this.readRows();
+    return answer === undefined ? this.emptyAnswer() : answer;
   }
 
   /** The value a row of the pipeline holds: its wrapped field, `null` when the row lacks it, or the whole row. */
@@ -154,6 +193,11 @@ export class PipelineCore {
     return Object.hasOwn(row, this.wrappedObject)
       ? (row[this.wrappedObject] ?? null)
       : null;
+  }
+
+  /** What a query for one value answers when its pipeline yields no row. */
+  protected emptyAnswer() {
+    return this.reductionDefault ?? this.rowDefault;
   }
 
   /** The options of the `aggregate` that reads the pipeline's rows. */
@@ -179,7 +223,7 @@ export class PipelineCore {
     });
   }
 
-  /** The values of the pipeline's rows, or its one element. */
+  /** The values of the pipeline's rows, or its one element, undefined when no row holds it. */
   protected async readRows(): Promise<BsonValue> {
     const collection = await GetCollection(this.collection);
     const rows = await this.readWithOptions(collection, (options) =>
@@ -190,7 +234,7 @@ export class PipelineCore {
       result.push(this.rowValue(element));
     }
     if (this.singleElement) {
-      return result.length > 0 ? result[0] : this.reductionDefault;
+      return result[0];
     }
     return result;
   }
@@ -212,13 +256,17 @@ export class PipelineCore {
 
   /**
    * The cursor's next batch: the row it waits for, then every row the driver already holds, without
-   * fetching more. An empty batch means the cursor is exhausted, or was closed before its first row
-   * arrived. A read after a close that came later rejects.
+   * fetching more. A query for one value that meets no row yields the default that `run` answers. An
+   * empty batch means the cursor is exhausted, or was closed before its first row arrived. A read
+   * after a close that came later rejects.
    */
   public async readCursor(): Promise<CursorValue[]> {
+    const isFirstRead = !this.cursor;
     const row = await this.nextRow();
     if (row === null) {
-      return [];
+      const answersDefault =
+        isFirstRead && !this.isClosed && this.emptyAnswer() !== undefined;
+      return answersDefault ? [this.emptyAnswer()] : [];
     }
     const batch = [this.cursorValue(row)];
     for (const buffered of this.cursor?.readBufferedDocuments() ?? []) {
@@ -281,6 +329,11 @@ export class PipelineCore {
     return this.wrappedObject ? `$${this.wrappedObject}` : "$$ROOT";
   }
 
+  /** The path of the row's value, or of each row's, once a `$lookup` wrote the rows to `field`. */
+  public valueIn(field: string) {
+    return `$${field}${this.wrappedObject ? `.${this.wrappedObject}` : ""}`;
+  }
+
   protected getField(field?: string) {
     if (this.wrappedObject) {
       return field ? `${this.wrappedObject}.${field}` : this.wrappedObject;
@@ -307,15 +360,33 @@ export class PipelineCore {
     return index;
   }
 
+  /** Pushes the `$match` of the filter `filterOn` builds, given how to name a field of the row. */
+  protected matchRows(filterOn: (path: (field: string) => string) => Document) {
+    const under = (image: string) => filterOn((field) => `${image}.${field}`);
+    this.pipeline.push(
+      this.isChangeStream
+        ? EitherImage(under(DOCUMENT_AFTER), under(DOCUMENT_BEFORE))
+        : { $match: filterOn((field) => field) },
+    );
+  }
+
   protected stage_changes() {
     assert(this.isChangeStream, "Changes call must be last");
     return this;
   }
 
   protected async stage_filter(stage: QueryStage<"filter">) {
-    const filterRoot = this.isChangeStream ? "$fullDocument" : this.getRoot();
+    if (this.isChangeStream) {
+      const [after, before] = await Promise.all(
+        [DOCUMENT_AFTER, DOCUMENT_BEFORE].map((image) =>
+          DecodeFunction(stage.args[0], this.context, [`$${image}`]),
+        ),
+      );
+      this.pipeline.push(EitherImage({ $expr: after }, { $expr: before }));
+      return this;
+    }
     const filterResult = await DecodeFunction(stage.args[0], this.context, [
-      filterRoot,
+      this.getRoot(),
     ]);
     this.pipeline.push({
       $match: { $expr: filterResult },

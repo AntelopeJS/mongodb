@@ -58,6 +58,9 @@ const ARRAY_PRICED = 11;
 const UNASSIGNED_EVERY = 997;
 const UNASSIGNED_AT = 500;
 
+/** Holds every command of a run: MongoDB's own 1 MB drops the first ones before the suites read them. */
+const PROFILE_SIZE = 64 * 1024 * 1024;
+
 function Hex(prefix: number, index: number): ObjectId {
   return new ObjectId(
     `${prefix.toString(16).padStart(8, "0")}${index.toString(16).padStart(16, "0")}`,
@@ -383,6 +386,10 @@ export async function SeedClientDatabase(adminUrl: string) {
     await SeedCategories(db);
     await SeedRanges(db);
     await CreateAccounts(db);
+    await db.createCollection("system.profile", {
+      capped: true,
+      size: PROFILE_SIZE,
+    });
     await db.command({ profile: 2 });
   } finally {
     await client.close();

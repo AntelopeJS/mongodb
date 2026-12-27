@@ -110,10 +110,7 @@ export function normalizeInstanceId(
 }
 
 export function DefaultExpression(data: string | Document, def: any) {
-  if (def) {
-    return { $ifNull: [data, def] };
-  }
-  return data;
+  return def === undefined ? data : { $ifNull: [data, def] };
 }
 
 /**
@@ -157,11 +154,19 @@ export function RecordExpression(
   };
 }
 
+/** Drops the documents without a value at `field`, which `$lookup` takes for a match of a null, missing or empty local key. */
+export function HasValue(field: string): Document {
+  return { $match: { $expr: { $gt: [`$${field}`, null] } } };
+}
+
 export function DefaultConstant(
   data: string | Document,
   def: QueryStage<"key">["args"][1],
 ) {
-  return DefaultExpression(data, def && { $literal: def });
+  return DefaultExpression(
+    data,
+    def === undefined ? undefined : { $literal: def },
+  );
 }
 
 export function Temporary(name?: string) {
@@ -181,6 +186,26 @@ export type DecodedOperand =
   | Date
   | Document
   | DecodedOperand[];
+
+const INT32_RANGE = 2 ** 32;
+
+/** `value`, or the unsigned number the 32 bits of a negative one hold, as `>>>` reads it. */
+export function UnsignedInt32(value: DecodedOperand): Document {
+  const number = Temporary();
+  const low = { $add: [{ $mod: [`$$${number}`, INT32_RANGE] }, INT32_RANGE] };
+  return {
+    $let: {
+      vars: { [number]: value },
+      in: {
+        $cond: [
+          { $lt: [`$$${number}`, 0] },
+          { $mod: [low, INT32_RANGE] },
+          `$$${number}`,
+        ],
+      },
+    },
+  };
+}
 
 /** Decodes a subquery read in `scope`, the context that holds the arguments bound where it is read. */
 export type ArgumentProvider = (

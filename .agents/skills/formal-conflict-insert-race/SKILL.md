@@ -39,7 +39,7 @@ A line that names a changed rule matches `^(?:BROKEN|HOLDS) +(\w+)`, and a recor
 
 ## When to run it
 
-Run `--full` when a change touches a file under "Coverage record" or this folder. CI runs the CI bounds on every push, through `extra-commands` in `.github/workflows/ci.yml`.
+Run `--full` when a change touches a file under "Coverage record" or this folder. CI runs the CI bounds on every push, through `formal-checks` in `.github/workflows/ci.yml`.
 
 ## The rules
 
@@ -84,6 +84,7 @@ Replay a counterexample on `dist/`, built by `pnpm run build`, against a real mo
 | conflict insert | `insertWithConflict` and `identityFilter` (implementations/database/selection.ts:69, 197-230), `RunQuery` (implementations/database/query.ts) |
 | resume | `UpsertAll` (implementations/database/conflict-upsert.ts:15-37), `PrimaryKeyDuplicateAt` (implementations/database/indexes.ts:91) |
 | driver | `Connect` and `GetCollection` (connection.ts) over `fake-collection.ts` |
+| order of the steps | `exploreOrders` (.agents/skills/formal-query-index-rebuild/explore.ts) |
 
 The sync commit is `5a4e815` on AntelopeJS/mongodb `next`.
 

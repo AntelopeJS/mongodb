@@ -11,7 +11,7 @@ import { type Operation, reference, type Type, TYPES, type Value } from "./refer
 import { draw } from "./values";
 
 const EXIT = { ok: 0, changed: 1, tool: 2 };
-const BOUNDS = { ci: 2, full: 8 };
+const BOUNDS = { ci: 4, full: 8 };
 const DEFAULT_SEED = 119;
 const MONGODB_VERSION = "8.0.8";
 const DATABASE = "formal";
@@ -134,14 +134,16 @@ function equal(left: Value | undefined, right: Value | undefined): boolean {
 }
 
 function pairs(valuesPerType: number, seed: number): [Case["receiverType"], Case["operandType"], Value, Value][] {
-  const values = Object.fromEntries(TYPES.map((type) => [type, draw(type, valuesPerType, seed)]));
+  const drawAll = (from: number) => Object.fromEntries(TYPES.map((type) => [type, draw(type, valuesPerType, from)]));
+  const receivers = drawAll(seed);
+  const operands = drawAll(seed + 1);
   return TYPES.flatMap((receiverType) =>
     TYPES.flatMap((operandType) =>
-      values[receiverType].map((receiver, at): [Type, Type, Value, Value] => [
+      receivers[receiverType].map((receiver, at): [Type, Type, Value, Value] => [
         receiverType,
         operandType,
         receiver,
-        values[operandType][at],
+        operands[operandType][at],
       ]),
     ),
   );

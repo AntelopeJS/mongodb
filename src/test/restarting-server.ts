@@ -80,8 +80,7 @@ export class RestartingServer {
     }
     this.received.length = 0;
     if (moment === "reset") {
-      this.leave((socket) => socket.resetAndDestroy());
-      await new Promise((resolve) => setImmediate(resolve));
+      this.resetAtNextWrite(followed);
       return send();
     }
     const sent = new Promise<T>((resolve, reject) => {
@@ -101,6 +100,16 @@ export class RestartingServer {
   public close(): void {
     diagnosticsChannel.unsubscribe(SOCKET_CHANNEL, this.track);
     this.leave((socket) => socket.destroy());
+  }
+
+  /** Resets every connection as `followed` is written to, so Node has no turn to read the reset before that write. */
+  private resetAtNextWrite(followed: net.Socket): void {
+    const write = followed.write.bind(followed);
+    followed.write = (chunk: Uint8Array | string) => {
+      followed.write = write;
+      this.leave((socket) => socket.resetAndDestroy());
+      return write(chunk);
+    };
   }
 
   private leave(cut: (socket: net.Socket) => void): void {

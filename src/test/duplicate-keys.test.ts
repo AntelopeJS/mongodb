@@ -20,6 +20,7 @@ interface Member {
   lastName: string;
   team: string;
   revision?: string;
+  badge?: string;
 }
 
 interface MemberTables {
@@ -40,6 +41,7 @@ function membersDefinition(isEmailUnique: boolean): SchemaDefinition {
         byEmail: { fields: ["email"], unique: isEmailUnique },
         fullName: { fields: ["lastName", "firstName"], unique: true },
         team: { crossInstance: true, unique: true },
+        "by badge": { fields: ["badge"], unique: true },
       },
     },
   };
@@ -52,6 +54,7 @@ function member(id: string, overrides: Partial<Member> = {}): Member {
     firstName: `first-${id}`,
     lastName: `last-${id}`,
     team: `team-${id}`,
+    badge: `badge-${id}`,
     ...overrides,
   };
 }
@@ -142,6 +145,18 @@ describe("duplicate keys", () => {
         .run(),
       "fullName",
       ["lastName", "firstName"],
+    );
+  });
+
+  it("names an index whose name holds a space", async () => {
+    await members().insert(member("s")).run();
+
+    await expectDuplicateRefusal(
+      members()
+        .insert(member("s2", { badge: "badge-s" }))
+        .run(),
+      "by badge",
+      ["badge"],
     );
   });
 

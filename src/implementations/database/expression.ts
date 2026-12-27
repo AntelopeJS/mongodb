@@ -31,12 +31,15 @@ import {
   NamesField,
   RecordExpression,
   Temporary,
+  UnsignedInt32,
 } from "./utils";
 
 const FIELD_PATH_PREFIX = "$";
 const DEFAULT_SEPARATOR = " ";
 const MAX_DATE_MILLISECONDS = 8.64e15;
 const MILLISECONDS_PER_SECOND = 1000;
+/** The largest count `$slice` takes, a 32-bit integer. */
+const MAX_SLICE_COUNT = 2 ** 31 - 1;
 
 type ValueDecoder = (
   value: QueryValue,
@@ -49,7 +52,7 @@ type StageHandler = (
   ...operands: DecodedOperand[]
 ) => DecodedOperand | Promise<DecodedOperand>;
 
-function isPlainObject(value: QueryValue): value is QueryRecord {
+export function isPlainObject(value: QueryValue): value is QueryRecord {
   return (
     value !== null &&
     typeof value === "object" &&
@@ -307,7 +310,7 @@ class Expression {
       timezone,
     };
   }
-  @CondenseValue
+  /** The value may be the `{ date, timezone }` argument of a date operator, which no `$let` variable can hold. */
   stage_date_tod() {
     return {
       $add: [
@@ -345,11 +348,11 @@ class Expression {
     };
   }
   stage_bit_rshift(shift: DecodedOperand) {
-    return {
-      $floor: {
-        $divide: [this.value, { $pow: [2, shift] }],
-      },
-    };
+    const { options } = this.stageNamed("bit_rshift");
+    const shifted = options?.preserveSign
+      ? this.value
+      : UnsignedInt32(this.value);
+    return { $floor: { $divide: [shifted, { $pow: [2, shift] }] } };
   }
 
   stage_cmp_gt = "$gt";
@@ -385,13 +388,19 @@ class Expression {
   stage_arr_includes(val: DecodedOperand) {
     return { $in: [val, this.value] };
   }
-  @CondenseValue
+  /** `$slice` refuses a count below 1, even in the branch of a `$cond` that is not taken. */
   stage_arr_slice(start: DecodedOperand, end?: DecodedOperand) {
-    if (end) {
-      return { $slice: [this.value, start, { $subtract: [end, start] }] };
-    } else {
-      return { $slice: [this.value, start, { $size: this.value }] };
+    if (end === undefined) {
+      return { $slice: [this.value, start, MAX_SLICE_COUNT] };
     }
+    const count = { $subtract: [end, start] };
+    return {
+      $cond: [
+        { $gt: [count, 0] },
+        { $slice: [this.value, start, { $max: [count, 1] }] },
+        [],
+      ],
+    };
   }
   async stage_arr_map() {
     const [func] = this.stageNamed("arr_map").args;
@@ -436,10 +445,7 @@ class Expression {
       !key.includes(".")
         ? `${this.value}.${key}`
         : { $getField: { field: key, input: this.value } };
-    if (def) {
-      return { $ifNull: [index, def] };
-    }
-    return index;
+    return def === undefined ? index : { $ifNull: [index, def] };
   }
   stage_obj_merge = "$mergeObjects";
   stage_obj_keys() {

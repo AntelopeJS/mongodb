@@ -12,9 +12,13 @@ import { IsExternal } from "../../config";
 import { GetCollection } from "../../connection";
 import { SchemaInitialized } from "../../schema-initialization";
 import { TimeLimit } from "./external-probe";
-import { RenderOutput } from "./external-read";
-import { ExternalTarget, PredicateAfterRows } from "./external-selection";
-import { ExternalStages } from "./external-stages";
+import {
+  type BsonDocument,
+  type BsonValue,
+  RenderOutput,
+} from "./external-read";
+import { ExternalTarget } from "./external-selection";
+import { ExternalStages, MatchExternalRows } from "./external-stages";
 import { RunExternalWrite } from "./external-writes";
 import { UpsertAll } from "./conflict-upsert";
 import { CountOnKeys, RangeBounds } from "./index-bounds";
@@ -25,7 +29,7 @@ import {
   resolveInstanceContext,
 } from "./instance-scope";
 import { AggregationPipeline } from "./pipeline";
-import type { CursorValue, QueryAnswer } from "./pipeline-core";
+import type { QueryAnswer } from "./pipeline-core";
 import {
   DecodeFunction,
   DecodeLiteralValue,
@@ -37,6 +41,7 @@ import {
   ResolveIndex,
   type ResolvedIndex,
   SingleIndexField,
+  ToKeyTuples,
   TypedWriteError,
 } from "./indexes";
 import { FetchFarPage, SortsWithoutId } from "./table-sort";
@@ -48,7 +53,6 @@ import {
 } from "./table-writes";
 import {
   collectionName,
-  type DecodedOperand,
   DecodingContext,
   INSTANCE_FIELD,
   PRIMARY_KEY,
@@ -58,24 +62,6 @@ import {
 const SINGLE_FIELD = 1;
 const SINGLE_KEY = 1;
 const NO_KEYS_FILTER = { _id: { $in: [] } };
-
-function toKeyTuples(
-  index: ResolvedIndex,
-  decodedKeys: DecodedOperand,
-): unknown[][] {
-  const keys = Array.isArray(decodedKeys) ? decodedKeys : [decodedKeys];
-  const isSingleTuple =
-    keys.length > 0 && keys.every((key) => !Array.isArray(key));
-  const tuples = isSingleTuple ? [keys] : keys;
-  const { fields } = index;
-  return tuples.map((key): unknown[] => {
-    assert(
-      Array.isArray(key) && key.length === fields.length,
-      `Index "${index.indexId}" takes keys of ${fields.length} values ([${fields.join(", ")}])`,
-    );
-    return key;
-  });
-}
 
 function identityFilter(doc: Document): Document {
   const id: unknown = doc._id;
@@ -164,6 +150,9 @@ export class SelectionQuery extends AggregationPipeline {
     }
     const collection = await GetCollection(this.collection);
     const documents = this.prepareInsertDocuments();
+    if (documents.length === 0) {
+      return [];
+    }
     const conflictMode = this._conflictMode;
     if (!conflictMode) {
       const res = await collection.insertMany(documents);
@@ -254,7 +243,7 @@ export class SelectionQuery extends AggregationPipeline {
     return DeleteRows(await GetCollection(this.collection), this);
   }
 
-  public async run(): Promise<QueryAnswer> {
+  public override async run(): Promise<QueryAnswer> {
     const RUNNERS = new Map<string, () => Promise<QueryAnswer>>([
       ["insert", () => this.insert()],
       ["update", () => this.update()],
@@ -275,8 +264,7 @@ export class SelectionQuery extends AggregationPipeline {
         throw TypedWriteError(this.schemaId, this.tableName, error);
       });
     }
-    const result = await this.readRows();
-    return this.external ? RenderOutput(result) : result;
+    return super.run();
   }
 
   protected override async readOptions(collection: Collection) {
@@ -285,10 +273,9 @@ export class SelectionQuery extends AggregationPipeline {
     return { ...this.options, hint };
   }
 
-  protected override cursorValue(row: Document): CursorValue {
-    return this.external
-      ? RenderOutput(this.rowValue(row))
-      : super.cursorValue(row);
+  protected override rowValue(row: BsonDocument): BsonValue {
+    const value = super.rowValue(row);
+    return this.external ? RenderOutput(value) : value;
   }
 
   public override async addStages(stages: QueryStage[]) {
@@ -312,13 +299,13 @@ export class SelectionQuery extends AggregationPipeline {
     }
     if (IsConstantValue(key)) {
       this.constantGetKey = key;
-      this.pipeline.push({ $match: { _id: { $eq: key } } });
+      this.matchRows((path) => ({ [path(PRIMARY_KEY)]: { $eq: key } }));
       return;
     }
     const value = await DecodeValue(key, this.context);
-    this.pipeline.push({
-      $match: { $expr: { $eq: ["$_id", value] } },
-    });
+    this.matchRows((path) => ({
+      $expr: { $eq: [`$${path(PRIMARY_KEY)}`, value] },
+    }));
   }
 
   protected async stage_getAll(stage: QueryStage<"getAll">) {
@@ -334,34 +321,34 @@ export class SelectionQuery extends AggregationPipeline {
       const keys = isConstant
         ? rawValue
         : await DecodeValue(rawValue, this.context);
-      this.pipeline.push({
-        $match: this.compoundKeysFilter(
-          index.fields,
-          toKeyTuples(index, keys),
-          isConstant,
-        ),
-      });
+      const tuples = ToKeyTuples(index, keys);
+      this.matchRows((path) =>
+        this.compoundKeysFilter(index.fields.map(path), tuples, isConstant),
+      );
       return;
     }
     const [field] = index.fields;
-    if (field === PRIMARY_KEY && !this.external && IsConstantValue(rawValue)) {
+    const readsIds = field === PRIMARY_KEY && IsConstantValue(rawValue);
+    if (readsIds && !this.external && !this.isChangeStream) {
       this.hint = ID_HINT;
     }
-    this.pipeline.push({
-      $match: await this.singleFieldKeysFilter(field, rawValue),
-    });
+    this.matchRows(await this.singleFieldKeysFilter(field, rawValue));
   }
 
-  private async singleFieldKeysFilter(field: string, rawValue: IndexKeys) {
+  private async singleFieldKeysFilter(
+    field: string,
+    rawValue: IndexKeys,
+  ): Promise<(path: (field: string) => string) => Document> {
     const isList = Array.isArray(rawValue);
     if (IsConstantValue(rawValue) && !field.startsWith("$")) {
-      return isList
-        ? MatchKeys(field, rawValue)
-        : { [field]: { $eq: rawValue } };
+      return (path) =>
+        isList
+          ? MatchKeys(path(field), rawValue)
+          : { [path(field)]: { $eq: rawValue } };
     }
     const value = await DecodeValue(rawValue, this.context);
     const operator = isList ? "$in" : "$eq";
-    return { $expr: { [operator]: [`$${field}`, value] } };
+    return (path) => ({ $expr: { [operator]: [`$${path(field)}`, value] } });
   }
 
   private compoundKeysFilter(
@@ -392,14 +379,14 @@ export class SelectionQuery extends AggregationPipeline {
     if (this.external?.between(field, stage)) {
       return;
     }
-    const indexVar = `$${field}`;
     const low = await DecodeValue(stage.args[0], this.context);
     const high = await DecodeValue(stage.args[1], this.context);
-    this.pipeline.push({
-      $match: {
-        ...(index.definition && RangeBounds(field, ...stage.args)),
-        $expr: { $and: [{ $gte: [indexVar, low] }, { $lt: [indexVar, high] }] },
-      },
+    this.matchRows((path) => {
+      const value = `$${path(field)}`;
+      return {
+        ...(index.definition && RangeBounds(path(field), ...stage.args)),
+        $expr: { $and: [{ $gte: [value, low] }, { $lt: [value, high] }] },
+      };
     });
   }
 
@@ -470,25 +457,24 @@ export class SelectionQuery extends AggregationPipeline {
     return this.reduceNatively(stage, "$max") ? this : super.stage_max(stage);
   }
 
-  protected override async stage_join(stage: QueryStage<"join">) {
-    const from = this.pipeline.length;
-    const joined = await super.stage_join(stage);
-    if (this.external) {
-      PredicateAfterRows(this.pipeline, from);
-    }
-    return joined;
-  }
-
-  protected override async stage_lookup(stage: QueryStage<"lookup">) {
+  protected override matchStoredRows(
+    right: AggregationPipeline,
+    localField: string,
+    foreignField: string,
+    as: string,
+  ): Document[] {
     if (!this.external) {
-      return super.stage_lookup(stage);
+      return super.matchStoredRows(right, localField, foreignField, as);
     }
-    await this.external.lookup(
-      stage,
-      this.getField(stage.options.localKey),
-      (stages) => SelectionQuery.decode(stages, this.context),
+    assert(
+      right instanceof SelectionQuery && right.external,
+      "lookup reads another collection of the same external instance",
     );
-    return this;
+    return MatchExternalRows(right.external.collection, right.pipeline, {
+      localField,
+      foreignField,
+      as,
+    });
   }
 
   protected async stage_insert(stage: QueryStage<"insert">) {

@@ -1,10 +1,14 @@
 import assert from "node:assert";
 import type { Document } from "mongodb";
 import { IsValueProxy } from "@antelopejs/interface-database";
-import type { QueryStage } from "@antelopejs/interface-database/common";
+import {
+  IsQueryStage,
+  type QueryStage,
+  type QueryValue,
+} from "@antelopejs/interface-database/common";
 
 import { GetIndex } from "./schema";
-import { ArrayLookup } from "./array-lookup";
+import { ArrayLookup, ArrayQueryLookup } from "./array-lookup";
 import { NestedStages } from "./index-hints";
 import { type GroupMapperField, SplitGroupFields } from "./group-field";
 import {
@@ -14,12 +18,19 @@ import {
   DefaultConstant,
   DefaultExpression,
   hasKey,
+  HasValue,
   isCallable,
   isString,
   ReadField,
   Temporary,
 } from "./utils";
-import { DecodeFunction, DecodeLiteralValue, DecodeValue } from "./expression";
+import {
+  DecodeFunction,
+  DecodeLiteralValue,
+  DecodeValue,
+  IsConstantValue,
+  isPlainObject,
+} from "./expression";
 import { PipelineCore, type PipelineSource } from "./pipeline-core";
 
 /** Decodes a subquery into the pipeline of the table it reads, or undefined when it reads none. */
@@ -30,6 +41,20 @@ export type TableReader = (
 
 /** The stages after which the keys of an earlier `orderBy` still break the ties of the next one. */
 const KEEPS_SORT = new Set(["orderBy", "filter", "group"]);
+
+/** The stages that keep, order or complete the documents of a table one by one. */
+const ROW_BY_ROW_STAGES = new Set([
+  "$match",
+  "$sort",
+  "$lookup",
+  "$project",
+  "$unset",
+]);
+
+/** `value` written through `$let`, so `$addFields` replaces a field instead of merging an object literal into it. */
+function AsWhole(value: DecodedOperand): Document {
+  return { $let: { vars: {}, in: value } };
+}
 
 function buildRightStages(
   stage: QueryStage<"union" | "join" | "lookup">,
@@ -82,48 +107,54 @@ export class AggregationPipeline extends PipelineCore {
     this.context.subquery = async (subQuery, scope) => {
       const tmp = Temporary("join");
       const tmpRoot = Temporary("parentRoot");
-      const rightStream = await this.readTable(
-        subQuery,
-        scope.withRoot(`$$${tmpRoot}`),
-      );
-      assert(rightStream, "Subquery must read a table");
-
       const getStage = subQuery.find(
         (s) => s.stage === "get" || s.stage === "getAll",
       );
       const fkExpr = getStage?.args?.[0]
         ? await DecodeValue(getStage.args[0], scope)
         : null;
-      const arraySource = isString(fkExpr)
-        ? scope.mapVarSources.get(fkExpr)
-        : undefined;
+      const element = isString(fkExpr) ? fkExpr : "";
+      const source = scope.mapVarSources.get(element);
+      const isWholeRow = subQuery.at(-1) === getStage;
+      const rightScope = scope.withRoot(`$$${tmpRoot}`);
+      if (!isWholeRow) {
+        rightScope.mapVarSources.delete(element);
+      }
+      const rightStream = await this.readTable(subQuery, rightScope);
+      assert(rightStream, "Subquery must read a table");
 
-      if (arraySource && getStage) {
-        const plan = ArrayLookup(
-          rightStream,
-          getStage,
-          fkExpr,
-          arraySource,
-          tmp,
-        );
+      this.pendingUnset.push(tmp);
+      if (source && getStage && isWholeRow) {
+        const plan = ArrayLookup(rightStream, getStage, element, source, tmp);
         this.pipeline.push(plan.stage);
-        this.pendingUnset.push(tmp);
         return plan.match;
       }
 
-      this.pipeline.push({
-        $lookup: {
-          from: rightStream.collection,
-          let: { [tmpRoot]: "$$ROOT" },
-          pipeline: NestedStages(rightStream),
-          as: tmp,
-        },
-      });
-      this.pendingUnset.push(tmp);
-      const resultField = `$${tmp}${rightStream.wrappedObject ? `.${rightStream.wrappedObject}` : ""}`;
+      let resultField: Document | string = rightStream.valueIn(tmp);
+      if (source) {
+        const plan = ArrayQueryLookup(
+          rightStream,
+          element,
+          source,
+          tmpRoot,
+          tmp,
+        );
+        this.pipeline.push(plan.stage);
+        resultField = plan.match;
+      } else {
+        this.pipeline.push({
+          $lookup: {
+            from: rightStream.collection,
+            let: { [tmpRoot]: "$$ROOT" },
+            pipeline: NestedStages(rightStream),
+            as: tmp,
+          },
+        });
+      }
       if (rightStream.singleElement) {
         const first = { $first: resultField };
-        return { $ifNull: [first, null] };
+        const none = rightStream.emptyAnswer() ?? null;
+        return { $ifNull: [first, none === null ? null : { $literal: none }] };
       }
       return resultField;
     };
@@ -141,20 +172,36 @@ export class AggregationPipeline extends PipelineCore {
           this.currentSort = undefined;
         }
         await callback.apply(this, [stage]);
+        this.rowDefault = this.defaultAfter(stage);
       }
     } finally {
       this.context.subquery = oldSubquery;
     }
   }
 
-  /**
-   * Writes `val` as the row's value. A wrapped value is written through `$let`, so `$addFields`
-   * replaces it instead of merging an object literal into the value before it.
-   */
+  /** The default of a missing row once `stage` has run: only a field of a constant one is known without the row. */
+  private defaultAfter(stage: QueryStage): QueryValue {
+    if (!this.singleElement) {
+      return undefined;
+    }
+    if (IsQueryStage(stage, "default")) {
+      const [value] = stage.args;
+      return this.rowDefault ?? (IsConstantValue(value) ? value : undefined);
+    }
+    if (!IsQueryStage(stage, "key")) {
+      return undefined;
+    }
+    const [name, fallback] = stage.args;
+    const row = this.rowDefault;
+    const field = isPlainObject(row) && isString(name) ? row[name] : undefined;
+    return field ?? fallback;
+  }
+
+  /** Writes `val` as the row's value. */
   private setRoot(val: DecodedOperand) {
     if (this.wrappedObject) {
       this.pipeline.push({
-        $addFields: { [this.wrappedObject]: { $let: { vars: {}, in: val } } },
+        $addFields: { [this.wrappedObject]: AsWhole(val) },
       });
     } else {
       this.pipeline.push({
@@ -194,7 +241,9 @@ export class AggregationPipeline extends PipelineCore {
 
   protected async stage_default(stage: QueryStage<"default">) {
     const defaultValue: unknown =
-      stage.args[0] && (await DecodeLiteralValue(stage.args[0], this.context));
+      stage.args[0] === undefined
+        ? undefined
+        : await DecodeLiteralValue(stage.args[0], this.context);
     if (this.isChangeStream) {
       this.pipeline.push({
         $addFields: {
@@ -211,14 +260,22 @@ export class AggregationPipeline extends PipelineCore {
     return this;
   }
 
+  /** Drops the fields the reads of other tables added: beside the row's value, and inside one that merged the row. */
   private flushPendingUnset() {
+    const { wrappedObject } = this;
     if (this.pendingUnset.length > 0) {
-      const fields = this.wrappedObject
-        ? this.pendingUnset.map((f) => `${this.wrappedObject}.${f}`)
-        : this.pendingUnset;
-      this.pipeline.push({ $unset: fields });
+      const merged = wrappedObject
+        ? this.pendingUnset.map((field) => `${wrappedObject}.${field}`)
+        : [];
+      this.pipeline.push({ $unset: [...this.pendingUnset, ...merged] });
       this.pendingUnset = [];
     }
+  }
+
+  protected override async stage_filter(stage: QueryStage<"filter">) {
+    await super.stage_filter(stage);
+    this.flushPendingUnset();
+    return this;
   }
 
   protected async stage_map(stage: QueryStage<"map">) {
@@ -228,8 +285,10 @@ export class AggregationPipeline extends PipelineCore {
     if (this.isChangeStream) {
       this.pipeline.push({
         $addFields: {
-          fullDocument: await runmap("$fullDocument"),
-          fullDocumentBeforeChange: await runmap("$fullDocumentBeforeChange"),
+          fullDocument: AsWhole(await runmap("$fullDocument")),
+          fullDocumentBeforeChange: AsWhole(
+            await runmap("$fullDocumentBeforeChange"),
+          ),
         },
       });
     } else {
@@ -284,15 +343,15 @@ export class AggregationPipeline extends PipelineCore {
           from: rightStream.collection,
           let: { [tmp]: root },
           pipeline: [
+            ...rightStream.pipeline,
             {
               $match: {
                 $expr: await DecodeFunction(predicate, this.context, [
                   `$$${tmp}`,
-                  "$$ROOT",
+                  rightStream.getRoot(),
                 ]),
               },
             },
-            ...rightStream.pipeline,
           ],
           as: tmp,
         },
@@ -303,11 +362,15 @@ export class AggregationPipeline extends PipelineCore {
           preserveNullAndEmptyArrays: !innerOnly,
         },
       },
+      {
+        $addFields: {
+          [tmp]: { $ifNull: [rightStream.valueIn(tmp), null] },
+        },
+      },
     );
+    this.pendingUnset.push(tmp);
     this.setRoot(await DecodeFunction(mapper, this.context, [root, `$${tmp}`]));
-    this.pipeline.push({
-      $unset: [tmp],
-    });
+    this.flushPendingUnset();
     return this;
   }
 
@@ -317,29 +380,23 @@ export class AggregationPipeline extends PipelineCore {
       buildRightStages(stage),
       this.context,
     );
-    assert(rightStream);
+    assert(rightStream, "Lookup must read a table");
 
+    const { otherKey } = stage.options;
     const localField = this.getField(stage.options.localKey);
-    const foreignField = stage.options.otherKey;
-
     const tmp = Temporary("lookup");
+    const matches = rightStream.valueIn(tmp);
     this.pipeline.push(
-      {
-        $lookup: {
-          from: rightStream.collection,
-          localField,
-          foreignField,
-          as: tmp,
-          pipeline: rightStream.pipeline,
-        },
-      },
+      ...(rightStream.selectsStoredRows()
+        ? this.matchStoredRows(rightStream, localField, otherKey, tmp)
+        : this.matchAnsweredRows(rightStream, localField, otherKey, tmp)),
       {
         $addFields: {
           [localField]: {
             $cond: [
               { $isArray: `$${localField}` },
-              `$${tmp}`,
-              { $arrayElemAt: [`$${tmp}`, 0] },
+              matches,
+              { $arrayElemAt: [matches, 0] },
             ],
           },
           [tmp]: "$$REMOVE",
@@ -347,6 +404,62 @@ export class AggregationPipeline extends PipelineCore {
       },
     );
     return this;
+  }
+
+  /** Whether the stages keep or drop each stored document by itself, so a match may run ahead of them. */
+  private selectsStoredRows(): boolean {
+    return (
+      !this.wrappedObject &&
+      this.pipeline.every((stage) =>
+        Object.keys(stage).every((name) => ROW_BY_ROW_STAGES.has(name)),
+      )
+    );
+  }
+
+  /** The stages that write to `as` the documents of `right` whose stored key the local one names, through an index. */
+  protected matchStoredRows(
+    right: AggregationPipeline,
+    localField: string,
+    foreignField: string,
+    as: string,
+  ): Document[] {
+    return [
+      {
+        $lookup: {
+          from: right.collection,
+          localField,
+          foreignField,
+          as,
+          pipeline: [HasValue(foreignField), ...right.pipeline],
+        },
+      },
+    ];
+  }
+
+  /** The stages that write to `as` the rows `right` answers whose key the local one names. */
+  private matchAnsweredRows(
+    right: AggregationPipeline,
+    localField: string,
+    otherKey: string,
+    as: string,
+  ): Document[] {
+    const keys = Temporary("keys");
+    const local = `$${localField}`;
+    const key = right.getField(otherKey);
+    return [
+      {
+        $lookup: {
+          from: right.collection,
+          let: { [keys]: { $cond: [{ $isArray: local }, local, [local]] } },
+          pipeline: [
+            ...right.pipeline,
+            HasValue(key),
+            { $match: { $expr: { $in: [`$${key}`, `$$${keys}`] } } },
+          ],
+          as,
+        },
+      },
+    ];
   }
 
   protected async stage_group(stage: QueryStage<"group">) {

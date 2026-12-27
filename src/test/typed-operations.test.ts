@@ -189,6 +189,29 @@ describe("the other operations interface-database types", () => {
     );
   });
 
+  it("brshift shifts zeros into a negative number, and brshiftPreserveSign its sign", async () => {
+    const shifts = (value: number) => ({
+      zeros: ValueProxy.constant(value).brshift(1),
+      sign: ValueProxy.constant(value).brshiftPreserveSign(1),
+    });
+    assert.deepEqual(
+      await Rows()
+        .map(() => ({
+          positive: shifts(9),
+          negative: shifts(-9),
+          lowest: shifts(-(2 ** 31)),
+        }))
+        .run(),
+      [
+        {
+          positive: { zeros: 4, sign: 4 },
+          negative: { zeros: 2_147_483_643, sign: -5 },
+          lowest: { zeros: 2 ** 30, sign: -(2 ** 30) },
+        },
+      ],
+    );
+  });
+
   it("filter keeps a number unless it is 0", async () => {
     assert.deepEqual(
       await Rows()

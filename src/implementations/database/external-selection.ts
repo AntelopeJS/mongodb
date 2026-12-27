@@ -196,19 +196,3 @@ export function LookupCandidates(
     },
   };
 }
-
-/**
- * Moves the predicate of the join just compiled after the other side's stages: on an external
- * collection those normalize its rows, which are what the predicate compares.
- */
-export function PredicateAfterRows(pipeline: Document[], from: number) {
-  const lookup = pipeline.slice(from).find((stage) => "$lookup" in stage);
-  const pipelineOfLookup: unknown = lookup?.$lookup.pipeline;
-  const stages: unknown[] = Array.isArray(pipelineOfLookup)
-    ? pipelineOfLookup
-    : [];
-  const [predicate, ...rows] = stages;
-  if (lookup && predicate) {
-    lookup.$lookup.pipeline = [...rows, predicate];
-  }
-}
