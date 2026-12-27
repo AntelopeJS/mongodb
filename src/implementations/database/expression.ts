@@ -37,6 +37,8 @@ const FIELD_PATH_PREFIX = "$";
 const DEFAULT_SEPARATOR = " ";
 const MAX_DATE_MILLISECONDS = 8.64e15;
 const MILLISECONDS_PER_SECOND = 1000;
+/** The largest count `$slice` takes, a 32-bit integer. */
+const MAX_SLICE_COUNT = 2 ** 31 - 1;
 
 type ValueDecoder = (
   value: QueryValue,
@@ -385,13 +387,19 @@ class Expression {
   stage_arr_includes(val: DecodedOperand) {
     return { $in: [val, this.value] };
   }
-  @CondenseValue
+  /** `$slice` refuses a count below 1, even in the branch of a `$cond` that is not taken. */
   stage_arr_slice(start: DecodedOperand, end?: DecodedOperand) {
-    if (end) {
-      return { $slice: [this.value, start, { $subtract: [end, start] }] };
-    } else {
-      return { $slice: [this.value, start, { $size: this.value }] };
+    if (end === undefined) {
+      return { $slice: [this.value, start, MAX_SLICE_COUNT] };
     }
+    const count = { $subtract: [end, start] };
+    return {
+      $cond: [
+        { $gt: [count, 0] },
+        { $slice: [this.value, start, { $max: [count, 1] }] },
+        [],
+      ],
+    };
   }
   async stage_arr_map() {
     const [func] = this.stageNamed("arr_map").args;
