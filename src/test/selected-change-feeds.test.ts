@@ -53,7 +53,7 @@ async function eventsOf(
     const opened = next().finally(() => {
       isOpen = true;
     });
-    for (let n = -1; !isOpen; n -= 1) {
+    for (let n = -1; !isOpen; n = n === -1 ? -2 : -1) {
       await put(watched(n));
       await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
     }

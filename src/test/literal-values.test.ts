@@ -39,8 +39,7 @@ const PLAIN_VALUE = "plain";
 const INITIAL_COUNT = 1;
 const DOLLAR_INSTANCE = "$tenant";
 const CHANGED_ID = "record-changed";
-const WATCHER_READY_MS = 200;
-const CHANGE_TIMEOUT_MS = 1000;
+const RETRY_MS = 200;
 
 const definition: SchemaDefinition = {
   [TABLE]: {
@@ -321,16 +320,16 @@ describe("$-prefixed string values: change feeds", () => {
     const instanceTable = schema.instance(DOLLAR_INSTANCE).table(TABLE);
     const cursor = instanceTable.changes().cursor();
     try {
-      const nextChange = cursor.next();
-      await delay(WATCHER_READY_MS);
-
-      await instanceTable.insert(record(CHANGED_ID, DOLLAR_VALUE)).run();
-
-      const change = await Promise.race([
-        nextChange,
-        delay(CHANGE_TIMEOUT_MS, undefined),
-      ]);
-      expect(change?.value).to.deep.include({ changeType: "added" });
+      let isOpen = false;
+      const change = cursor.next().finally(() => {
+        isOpen = true;
+      });
+      for (let n = 0; !isOpen; n += 1) {
+        const row = record(`${CHANGED_ID}-${n}`, DOLLAR_VALUE);
+        await instanceTable.insert(row).run();
+        await delay(RETRY_MS);
+      }
+      expect((await change).value).to.deep.include({ changeType: "added" });
     } finally {
       await cursor.return();
       await instanceTable.delete().run();
