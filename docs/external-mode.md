@@ -69,7 +69,9 @@ The schema id is a label. The module always reads the collections from the confi
 
 ## What registration does
 
-Registration reads, once per declared table, and writes nothing. It reads the listing entry and the validator of the collection, its indexes, the two ends of its `_id` index, and the native types of a `$sample` of 1000 documents. A failure here fails the registration of the schema, so every query on that schema fails with the same message. Registration fails on these declarations: Since an external instance builds no index, `waitForIndexes()` resolves once registration ends, and rejects when it fails.
+Registration reads, once per declared table, and writes nothing. It reads the listing entry and the validator of the collection, its indexes, the two ends of its `_id` index, and the native types of a `$sample` of 1000 documents. A failure here fails the registration of the schema, so every query on that schema fails with the same message. Since an external instance builds no index, `waitForIndexes()` resolves once registration ends, and rejects when it fails.
+
+Registration fails on these declarations:
 
 - A declared collection that the database does not have, or that the connected account cannot read.
 - `_id` declared on a collection whose documents have no usable `_id` (see [`_id`](#_id)).
@@ -203,7 +205,7 @@ A database that does not exist is an empty one to MongoDB, so `probe` never answ
 - `MONGODB-X509`, which presents a client certificate
 - `tlsCertificateKeyFile`, `tlsCAFile` or `tlsCRLFile`, which name files of that machine
 
-The default mechanism, `SCRAM-SHA-1`, `SCRAM-SHA-256` and `PLAIN` are accepted, and any other `authMechanism` value is refused. TLS options are kept, so a URL that asks for TLS never sends its password in clear. A server that asks to derive the password with more than 100,000 SCRAM iterations answers `refused`, `other`: the client derives on the event loop, and a larger count would freeze the process. `probe` connects to whatever host the URL names, a socket file such as `%2Fvar%2Frun%2Fmongodb-27017.sock`, loopback and private addresses included. When the URL names a socket file and no MongoDB server answers, the answer is `unreachable` with one fixed message, whether the path is missing, a file, in a locked directory or a socket nothing serves, so it tells nothing of the machine's files. A `mongodb+srv` TXT record can set only `authSource`, `replicaSet` and `loadBalanced`, and the client rejects a record that sets anything else, so DNS cannot turn any of these on.
+The default mechanism, `SCRAM-SHA-1`, `SCRAM-SHA-256` and `PLAIN` are accepted, and any other `authMechanism` value is refused. TLS options are kept, so a URL that asks for TLS never sends its password in clear. A server that asks to derive the password with more than 100,000 SCRAM iterations answers `refused`, `other`: nothing can stop a derivation the client has begun, and a larger count would keep the thread pool of the process busy for minutes. `probe` connects to whatever host the URL names, a socket file such as `%2Fvar%2Frun%2Fmongodb-27017.sock`, loopback and private addresses included. When the URL names a socket file and no MongoDB server answers, the answer is `unreachable` with one fixed message, whether the path is missing, a file, in a locked directory or a socket nothing serves, so it tells nothing of the machine's files. A `mongodb+srv` TXT record can set only `authSource`, `replicaSet` and `loadBalanced`, and the client rejects a record that sets anything else, so DNS cannot turn any of these on.
 
 ## The catalog
 

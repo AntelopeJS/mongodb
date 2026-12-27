@@ -42,7 +42,7 @@ A line that names a changed rule matches `^(?:BROKEN|HOLDS) +(\w+)`, and a recor
 
 ## When to run it
 
-Run `--full` when a change touches a file under "Coverage record" or this folder. CI runs the CI bounds on every push, through `extra-commands` in `.github/workflows/ci.yml`.
+Run `--full` when a change touches a file under "Coverage record" or this folder. CI runs the CI bounds on every push, through `formal-checks` in `.github/workflows/ci.yml`.
 
 ## The rules
 
