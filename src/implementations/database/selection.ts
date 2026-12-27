@@ -312,13 +312,13 @@ export class SelectionQuery extends AggregationPipeline {
     }
     if (IsConstantValue(key)) {
       this.constantGetKey = key;
-      this.pipeline.push({ $match: { _id: { $eq: key } } });
+      this.matchRows((path) => ({ [path(PRIMARY_KEY)]: { $eq: key } }));
       return;
     }
     const value = await DecodeValue(key, this.context);
-    this.pipeline.push({
-      $match: { $expr: { $eq: ["$_id", value] } },
-    });
+    this.matchRows((path) => ({
+      $expr: { $eq: [`$${path(PRIMARY_KEY)}`, value] },
+    }));
   }
 
   protected async stage_getAll(stage: QueryStage<"getAll">) {
@@ -334,34 +334,34 @@ export class SelectionQuery extends AggregationPipeline {
       const keys = isConstant
         ? rawValue
         : await DecodeValue(rawValue, this.context);
-      this.pipeline.push({
-        $match: this.compoundKeysFilter(
-          index.fields,
-          toKeyTuples(index, keys),
-          isConstant,
-        ),
-      });
+      const tuples = toKeyTuples(index, keys);
+      this.matchRows((path) =>
+        this.compoundKeysFilter(index.fields.map(path), tuples, isConstant),
+      );
       return;
     }
     const [field] = index.fields;
-    if (field === PRIMARY_KEY && !this.external && IsConstantValue(rawValue)) {
+    const readsIds = field === PRIMARY_KEY && IsConstantValue(rawValue);
+    if (readsIds && !this.external && !this.isChangeStream) {
       this.hint = ID_HINT;
     }
-    this.pipeline.push({
-      $match: await this.singleFieldKeysFilter(field, rawValue),
-    });
+    this.matchRows(await this.singleFieldKeysFilter(field, rawValue));
   }
 
-  private async singleFieldKeysFilter(field: string, rawValue: IndexKeys) {
+  private async singleFieldKeysFilter(
+    field: string,
+    rawValue: IndexKeys,
+  ): Promise<(path: (field: string) => string) => Document> {
     const isList = Array.isArray(rawValue);
     if (IsConstantValue(rawValue) && !field.startsWith("$")) {
-      return isList
-        ? MatchKeys(field, rawValue)
-        : { [field]: { $eq: rawValue } };
+      return (path) =>
+        isList
+          ? MatchKeys(path(field), rawValue)
+          : { [path(field)]: { $eq: rawValue } };
     }
     const value = await DecodeValue(rawValue, this.context);
     const operator = isList ? "$in" : "$eq";
-    return { $expr: { [operator]: [`$${field}`, value] } };
+    return (path) => ({ $expr: { [operator]: [`$${path(field)}`, value] } });
   }
 
   private compoundKeysFilter(
@@ -392,14 +392,14 @@ export class SelectionQuery extends AggregationPipeline {
     if (this.external?.between(field, stage)) {
       return;
     }
-    const indexVar = `$${field}`;
     const low = await DecodeValue(stage.args[0], this.context);
     const high = await DecodeValue(stage.args[1], this.context);
-    this.pipeline.push({
-      $match: {
-        ...(index.definition && RangeBounds(field, ...stage.args)),
-        $expr: { $and: [{ $gte: [indexVar, low] }, { $lt: [indexVar, high] }] },
-      },
+    this.matchRows((path) => {
+      const value = `$${path(field)}`;
+      return {
+        ...(index.definition && RangeBounds(path(field), ...stage.args)),
+        $expr: { $and: [{ $gte: [value, low] }, { $lt: [value, high] }] },
+      };
     });
   }
 

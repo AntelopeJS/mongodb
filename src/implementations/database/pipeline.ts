@@ -41,6 +41,11 @@ const ROW_BY_ROW_STAGES = new Set([
   "$unset",
 ]);
 
+/** `value` written through `$let`, so `$addFields` replaces a field instead of merging an object literal into it. */
+function AsWhole(value: DecodedOperand): Document {
+  return { $let: { vars: {}, in: value } };
+}
+
 function buildRightStages(
   stage: QueryStage<"union" | "join" | "lookup">,
 ): QueryStage[] {
@@ -157,14 +162,11 @@ export class AggregationPipeline extends PipelineCore {
     }
   }
 
-  /**
-   * Writes `val` as the row's value. A wrapped value is written through `$let`, so `$addFields`
-   * replaces it instead of merging an object literal into the value before it.
-   */
+  /** Writes `val` as the row's value. */
   private setRoot(val: DecodedOperand) {
     if (this.wrappedObject) {
       this.pipeline.push({
-        $addFields: { [this.wrappedObject]: { $let: { vars: {}, in: val } } },
+        $addFields: { [this.wrappedObject]: AsWhole(val) },
       });
     } else {
       this.pipeline.push({
@@ -248,8 +250,10 @@ export class AggregationPipeline extends PipelineCore {
     if (this.isChangeStream) {
       this.pipeline.push({
         $addFields: {
-          fullDocument: await runmap("$fullDocument"),
-          fullDocumentBeforeChange: await runmap("$fullDocumentBeforeChange"),
+          fullDocument: AsWhole(await runmap("$fullDocument")),
+          fullDocumentBeforeChange: AsWhole(
+            await runmap("$fullDocumentBeforeChange"),
+          ),
         },
       });
     } else {

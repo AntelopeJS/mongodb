@@ -24,6 +24,35 @@ import { DecodeFunction, DecodeValue } from "./expression";
 /** MongoDB reads no row for the empty `$in`, and every row for the false `$expr` alone. */
 const NO_ROWS_FILTER = { [PRIMARY_KEY]: { $in: [] }, $expr: false };
 
+const DOCUMENT_AFTER = "fullDocument";
+const DOCUMENT_BEFORE = "fullDocumentBeforeChange";
+
+/** The events with a document after the change. MongoDB looks up the one of an update, and answers `null` once the row is gone. */
+const HAS_DOCUMENT_AFTER = {
+  $or: [
+    { operationType: { $in: ["insert", "replace"] } },
+    { [DOCUMENT_AFTER]: { $ne: null } },
+  ],
+};
+const HAS_DOCUMENT_BEFORE = {
+  operationType: { $in: ["update", "replace", "delete"] },
+};
+
+/**
+ * The `$match` of the change events whose document passes a filter after the change or before it, so
+ * a feed also delivers the delete of a selected row and the change that takes it out.
+ */
+function EitherImage(after: Document, before: Document): Document {
+  return {
+    $match: {
+      $or: [
+        { $and: [HAS_DOCUMENT_AFTER, after] },
+        { $and: [HAS_DOCUMENT_BEFORE, before] },
+      ],
+    },
+  };
+}
+
 /** What a pipeline reads: its table and collection, the stages it starts from, and the context it decodes in. */
 export interface PipelineSource {
   schemaId: string;
@@ -315,15 +344,33 @@ export class PipelineCore {
     return index;
   }
 
+  /** Pushes the `$match` of the filter `filterOn` builds, given how to name a field of the row. */
+  protected matchRows(filterOn: (path: (field: string) => string) => Document) {
+    const under = (image: string) => filterOn((field) => `${image}.${field}`);
+    this.pipeline.push(
+      this.isChangeStream
+        ? EitherImage(under(DOCUMENT_AFTER), under(DOCUMENT_BEFORE))
+        : { $match: filterOn((field) => field) },
+    );
+  }
+
   protected stage_changes() {
     assert(this.isChangeStream, "Changes call must be last");
     return this;
   }
 
   protected async stage_filter(stage: QueryStage<"filter">) {
-    const filterRoot = this.isChangeStream ? "$fullDocument" : this.getRoot();
+    if (this.isChangeStream) {
+      const [after, before] = await Promise.all(
+        [DOCUMENT_AFTER, DOCUMENT_BEFORE].map((image) =>
+          DecodeFunction(stage.args[0], this.context, [`$${image}`]),
+        ),
+      );
+      this.pipeline.push(EitherImage({ $expr: after }, { $expr: before }));
+      return this;
+    }
     const filterResult = await DecodeFunction(stage.args[0], this.context, [
-      filterRoot,
+      this.getRoot(),
     ]);
     this.pipeline.push({
       $match: { $expr: filterResult },
