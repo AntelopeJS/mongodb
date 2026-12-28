@@ -173,13 +173,18 @@ const WRITER_BY_TYPE = new Map(Object.entries(WRITERS));
 
 const WIDENED = new Set<WriteType>(["int", "long"]);
 
-/** The value stored as the write type, or a number the integer types cannot hold as a double. */
+/**
+ * The value stored as the write type. A number the integer types cannot hold becomes a double in a
+ * number field alone: a string field reads no double back.
+ */
 function Written(
+  { kind }: FieldDescriptor,
   writeType: WriteType,
   value: BsonValue,
 ): BsonValue | undefined {
   const converted = WRITER_BY_TYPE.get(writeType)?.(value);
-  return converted === undefined && WIDENED.has(writeType)
+  const isWidened = kind === "number" && WIDENED.has(writeType);
+  return converted === undefined && isWidened
     ? WRITERS.double(value)
     : converted;
 }
@@ -205,7 +210,7 @@ function Converted(
   if (value === null || value === undefined) {
     return null;
   }
-  const converted = Written(writeType, value);
+  const converted = Written(descriptor, writeType, value);
   if (converted === undefined) {
     walk.failures.push({
       field: descriptor.field,
@@ -228,7 +233,7 @@ function StoredTypeExpression(
   if (value === null || value === undefined) {
     return null;
   }
-  const converted = Written(writeType, value);
+  const converted = Written(descriptor, writeType, value);
   if (converted === undefined) {
     walk.unconverted.push({
       failure: {
