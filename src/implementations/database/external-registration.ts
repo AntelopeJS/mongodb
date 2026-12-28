@@ -4,6 +4,7 @@ import { Logging } from "@antelopejs/interface-core/logging";
 
 import { GetDatabase } from "../../connection";
 import { ProbeCollection } from "./external-probe";
+import { ProbeUuidConversion } from "./external-uuid";
 import {
   DescribeCollection,
   type ExternalCollection,
@@ -45,5 +46,6 @@ export async function RegisterExternalSchema(
     described.notices.forEach((notice) => Logging.Info(notice));
     collections[tableId] = described.collection;
   }
+  await ProbeUuidConversion(db.collection(names[0]));
   return collections;
 }

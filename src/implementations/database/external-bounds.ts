@@ -11,6 +11,7 @@ import {
   IsPlainDocument,
   KeyExpression,
   KeyText,
+  KeyValues,
 } from "./external-read";
 import { ownEntry, PRIMARY_KEY } from "./utils";
 
@@ -181,7 +182,7 @@ function RangeOf(field: string, ends: StoredEnds[]): Document | undefined {
   return beside.length > 0 ? { $or: [within, ...beside] } : within;
 }
 
-/** The stored values a string field reads as one text: itself, its ObjectId, or a number not seen in the sample. */
+/** The stored values a string field reads as one text: itself, its ObjectId, its UUID, or a number not seen in the sample. */
 function SameText(
   collection: ExternalCollection,
   { operator, field, operand }: FieldComparison,
@@ -198,7 +199,10 @@ function SameText(
   }
   const path = `$${field}`;
   const text = KeyText(constant) ?? "";
-  const ids = HEX_KEY.test(text) ? [{ $eq: [path, new ObjectId(text)] }] : [];
+  const ids = [
+    ...(HEX_KEY.test(text) ? [new ObjectId(text)] : []),
+    ...KeyValues("uuid", [text]),
+  ].map((id) => ({ $eq: [path, id] }));
   return {
     $or: [{ $eq: [path, { $literal: text }] }, ...ids, Numbers(path)],
   };
@@ -293,9 +297,9 @@ function KeepIds(stages: Document[]): boolean {
   return others.length === 1 && "$project" in others[0];
 }
 
-/** The stored `_id` that reads as a value of the row: only an ObjectId and a date read as another value. */
+/** The stored `_id` that reads as a value of the row: an ObjectId, a UUID and a date read as another value. */
 function StoredKey(key: KeyClass, value: BsonValue): BsonValue {
-  return key === "objectId" || key === "date"
+  return key === "objectId" || key === "uuid" || key === "date"
     ? KeyExpression(key, value)
     : value;
 }

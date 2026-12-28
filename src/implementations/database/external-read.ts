@@ -22,6 +22,7 @@ import {
   type KeyClass,
   READS,
 } from "./external-descriptor";
+import { StoredUuid, UuidText } from "./external-uuid";
 import { isObjectInstance, ownEntry } from "./utils";
 
 /** A document of BSON values, as a compiled query expression or a document the driver answered. */
@@ -208,6 +209,9 @@ export function JoinKey(key: BsonValue): Document {
 
 /** An expression converting a runtime value, rendered or native, to the key type class. */
 export function KeyExpression(key: KeyClass, value: BsonValue): BsonValue {
+  if (key === "uuid") {
+    return StoredUuid(value);
+  }
   const to = KEY_CONVERSIONS.get(key);
   return to
     ? { $convert: { input: value, to, onError: null, onNull: null } }
@@ -218,16 +222,23 @@ function Typed(path: string, type: string): Document {
   return { $cond: [{ $eq: [{ $type: path }, type] }, path, null] };
 }
 
-const READ_EXPRESSIONS: Record<DeclaredKind, (path: string) => BsonValue> = {
-  string: (path) => ({
+type ReadBinary = (value: BsonValue) => BsonValue;
+
+const READ_EXPRESSIONS: Record<
+  DeclaredKind,
+  (path: string, binary: ReadBinary) => BsonValue
+> = {
+  string: (path, binary) => ({
     $cond: [
-      { $in: [{ $type: path }, ["string", "binData"]] },
+      { $eq: [{ $type: path }, "string"] },
       path,
       {
         $cond: [
           { $in: [{ $type: path }, ["objectId", "decimal", "long"]] },
           { $toString: path },
-          null,
+          {
+            $cond: [{ $eq: [{ $type: path }, "binData"] }, binary(path), null],
+          },
         ],
       },
     ],
@@ -242,11 +253,17 @@ const READ_EXPRESSIONS: Record<DeclaredKind, (path: string) => BsonValue> = {
   any: (path) => path,
 };
 
-/** The expression a declared field reads as, from the stored value at `$<field>`. */
-export function ReadExpression(descriptor: FieldDescriptor): BsonValue {
+/**
+ * The expression a declared field reads as, from the stored value at `$<field>`. A string field
+ * answers a binary value as `binary` reads it, and as stored without one.
+ */
+export function ReadExpression(
+  descriptor: FieldDescriptor,
+  binary: ReadBinary = (value) => value,
+): BsonValue {
   const path = `$${descriptor.field}`;
   if (descriptor.kind !== "array" || !descriptor.element) {
-    return READ_EXPRESSIONS[descriptor.kind](path);
+    return READ_EXPRESSIONS[descriptor.kind](path, binary);
   }
   return {
     $cond: [
@@ -255,7 +272,7 @@ export function ReadExpression(descriptor: FieldDescriptor): BsonValue {
         $map: {
           input: path,
           as: ELEMENT,
-          in: READ_EXPRESSIONS[descriptor.element](`$$${ELEMENT}`),
+          in: READ_EXPRESSIONS[descriptor.element](`$$${ELEMENT}`, binary),
         },
       },
       null,
@@ -263,13 +280,13 @@ export function ReadExpression(descriptor: FieldDescriptor): BsonValue {
   };
 }
 
-const KEY_READS: Record<KeyClass, BsonValue> = {
-  objectId: { $toString: "$_id" },
-  string: "$_id",
-  number: { $toString: "$_id" },
-  uuid: "$_id",
-  object: "$_id",
-  date: { $toString: "$_id" },
+const KEY_READS: Record<KeyClass, () => BsonValue> = {
+  objectId: () => ({ $toString: "$_id" }),
+  string: () => "$_id",
+  number: () => ({ $toString: "$_id" }),
+  uuid: () => UuidText("$_id"),
+  object: () => "$_id",
+  date: () => ({ $toString: "$_id" }),
 };
 
 /**
@@ -283,10 +300,10 @@ export function NormalizingStages(collection: ExternalCollection): Document[] {
     return [{ $replaceWith: { $literal: {} } }];
   }
   const projection: Document = {
-    _id: collection.key ? KEY_READS[collection.key] : 0,
+    _id: collection.key ? KEY_READS[collection.key]() : 0,
   };
   for (const descriptor of fields) {
-    projection[descriptor.field] = ReadExpression(descriptor);
+    projection[descriptor.field] = ReadExpression(descriptor, UuidText);
   }
   return [{ $project: projection }];
 }
