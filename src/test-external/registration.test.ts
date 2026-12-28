@@ -21,6 +21,10 @@ const STRUCTURE_COMMANDS = [
   "drop",
 ];
 const WRITE_OPERATIONS = ["insert", "update", "remove"];
+const FACT_COMMANDS = ["listIndexes", "aggregate"];
+const FACT_READS = 4;
+const READ_DELAY_MS = 200;
+const INTERNAL_ERROR = 8000;
 
 const FIXTURE_COLLECTIONS = [
   "customers",
@@ -57,6 +61,46 @@ async function Rejection(query: Promise<number>): Promise<string> {
   throw new Error(
     "the query answered, where its registration should have failed",
   );
+}
+
+async function FailCommand(
+  admin: MongoClient,
+  mode: "alwaysOn" | "off",
+  data: Document = {},
+) {
+  await admin
+    .db("admin")
+    .command({ configureFailPoint: "failCommand", mode, data });
+}
+
+/** Registers `orders`, and answers its error and the starts and ends of its index, `_id` and sample reads. */
+async function RegisterOrders(): Promise<{ error?: Error; reads: string[] }> {
+  const client = (await GetDatabase()).client;
+  const reads: string[] = [];
+  const record = (label: string) => (event: { commandName: string }) => {
+    if (FACT_COMMANDS.includes(event.commandName)) {
+      reads.push(label);
+    }
+  };
+  const started = record("start");
+  const ended = record("end");
+  client.on("commandStarted", started);
+  client.on("commandSucceeded", ended);
+  client.on("commandFailed", ended);
+  const schema = Register({ orders: { fields: {}, indexes: {} } });
+  try {
+    await schema.waitForIndexes().run();
+    return { reads: [...reads] };
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error : new Error(String(error)),
+      reads: [...reads],
+    };
+  } finally {
+    client.off("commandStarted", started);
+    client.off("commandSucceeded", ended);
+    client.off("commandFailed", ended);
+  }
 }
 
 function Logged(stub: sinon.SinonStub): string {
@@ -254,5 +298,41 @@ describe("waitForIndexes on an external schema", () => {
     ]) {
       expect(await wait.run()).to.equal(undefined);
     }
+  });
+});
+
+describe("the reads of an external registration", () => {
+  let admin: MongoClient;
+
+  before(async () => {
+    admin = await AdminClient();
+  });
+
+  after(async () => {
+    registered.forEach((schemaId) => Schemas.unregister(schemaId));
+    await admin.close();
+  });
+
+  afterEach(() => FailCommand(admin, "off"));
+
+  it("sends the reads of a collection together, rather than one after the other", async () => {
+    await FailCommand(admin, "alwaysOn", {
+      failCommands: FACT_COMMANDS,
+      blockConnection: true,
+      blockTimeMS: READ_DELAY_MS,
+    });
+    const { error, reads } = await RegisterOrders();
+    expect(error).to.equal(undefined);
+    expect(reads.indexOf("end")).to.equal(FACT_READS);
+  });
+
+  it("fails once every read of the collection has ended, rather than at the first failure", async () => {
+    await FailCommand(admin, "alwaysOn", {
+      failCommands: ["listIndexes"],
+      errorCode: INTERNAL_ERROR,
+    });
+    const { error, reads } = await RegisterOrders();
+    expect(error?.message).to.include("failCommand");
+    expect(reads.filter((read) => read === "end")).to.have.length(FACT_READS);
   });
 });
