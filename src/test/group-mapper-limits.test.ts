@@ -7,11 +7,15 @@ const SMALL = "small-group";
 const LARGE_ROWS = 150_000;
 const INSERT_BATCH = 10_000;
 const BEYOND_INT32 = 2 ** 40;
+const HEAVY = "heavy-group";
+const HEAVY_ROWS = 9;
+const HEAVY_NOTE = "n".repeat(1_000_000);
 
 interface Reading {
   _id: string;
   g: string;
   k: number;
+  note?: string;
 }
 
 interface Slot {
@@ -45,6 +49,17 @@ describe("group mapper limits", function () {
   before(async () => {
     await schema.createInstance(LARGE).run();
     await schema.createInstance(SMALL).run();
+    await schema.createInstance(HEAVY).run();
+    await Readings(HEAVY)
+      .insert(
+        Array.from({ length: HEAVY_ROWS }, (_, at) => ({
+          _id: `heavy-${at}`,
+          g: "one",
+          k: at,
+          note: HEAVY_NOTE,
+        })),
+      )
+      .run();
     for (let start = 0; start < LARGE_ROWS; start += INSERT_BATCH) {
       await Readings(LARGE)
         .insert(
@@ -77,6 +92,7 @@ describe("group mapper limits", function () {
   after(async () => {
     await schema.destroyInstance(LARGE).run();
     await schema.destroyInstance(SMALL).run();
+    await schema.destroyInstance(HEAVY).run();
   });
 
   it("an ordered map over one group of 150,000 rows answers every row in order", async () => {
@@ -93,6 +109,17 @@ describe("group mapper limits", function () {
       .group("g", (rows) => rows.orderBy("k").nth(0).key("_id"))
       .run();
     assert.deepEqual(result, [RowId(LARGE_ROWS - 1)]);
+  });
+
+  it("a group of 9 MB of mapped rows answers every row, under the 16 MB a document holds", async () => {
+    const [result] = await Readings(HEAVY)
+      .map((row) => row.merge({ k: 0 }))
+      .group("g", (rows) => rows.map((row) => row.key("note")))
+      .run();
+    assert.deepEqual(
+      result.map((note) => note?.length),
+      Array.from({ length: HEAVY_ROWS }, () => HEAVY_NOTE.length),
+    );
   });
 
   it("a slice whose count is past 32 bits answers every row, as a top-level slice does", async () => {

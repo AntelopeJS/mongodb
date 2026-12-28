@@ -529,6 +529,7 @@ export class AggregationPipeline extends PipelineCore {
       { $group: groupStage },
       ...split.afterGroup,
     );
+    this.wrappedObject = undefined;
     this.setRoot(result);
     return this;
   }
