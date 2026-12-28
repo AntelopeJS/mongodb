@@ -1,6 +1,6 @@
 ---
 name: formal-cursor-close
-description: Exhaustive interleaving check, with a step scheduler, of closing a query cursor at every step of its life in @antelopejs/mongodb (ReadCursor and CloseCursor in src/implementations/database/query.ts, nextRow, firstRow and closeCursor in pipeline-core.ts, KillServerCursor in held-rows.ts): before or during the first aggregate, during a getMore, while a change stream waits. Use when a change touches those functions, or needs proof that a closed cursor leaves no server cursor open and no read runs after the close.
+description: Exhaustive interleaving check, with a step scheduler, of closing a query cursor at every step of its life in @antelopejs/mongodb (ReadCursor and CloseCursor in src/implementations/database/query.ts, nextRow, firstRow and closeCursor in pipeline-core.ts, KillServerCursor in held-rows.ts), before or during the first aggregate, during a getMore, while a change stream waits. Use when a change touches those functions, or needs proof that a closed cursor leaves no server cursor open and no read runs after the close.
 ---
 
 # Formal check: closing a cursor during its read
