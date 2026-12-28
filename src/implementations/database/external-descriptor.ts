@@ -86,7 +86,8 @@ const ARRAY_SUFFIX = "[]";
 const DOMINANT_SHARE = 0.8;
 const PERCENT = 100;
 const NULL_TYPES = new Set(["null", "undefined", "missing"]);
-const UNADDRESSABLE_NAME = /^\$|\./;
+/** The field names registration refuses: MongoDB reads them as a path or an operator. */
+export const UNADDRESSABLE_NAME = /^\$|\./;
 const INTEGER_LIKE = /^(0|[1-9]\d*)$/;
 
 const SCALAR_KINDS = new Map<string, DeclaredKind>([

@@ -23,7 +23,6 @@ export interface ValidatorProperty {
 
 export interface ValidatorSchema {
   description?: string;
-  required?: string[];
   properties?: Record<string, ValidatorProperty>;
 }
 
@@ -213,11 +212,9 @@ function isValidatorSchema(value: unknown): value is ValidatorSchema {
     return false;
   }
   const description: unknown = value.description;
-  const required: unknown = value.required;
   const properties: unknown = value.properties;
   return (
     (description === undefined || isString(description)) &&
-    (required === undefined || isStringList(required)) &&
     (properties === undefined ||
       (isDocument(properties) &&
         Object.values(properties).every(isValidatorProperty)))

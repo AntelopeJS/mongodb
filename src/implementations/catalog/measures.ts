@@ -1,5 +1,7 @@
 import type {
   Measure,
+  MeasureError,
+  MeasureTimeout,
   SampleInfo,
 } from "@antelopejs/interface-database-catalog";
 import {
@@ -118,6 +120,11 @@ export function Described<T extends Document>(
   stages: Document[],
 ): Promise<Measure<T[]>> {
   return Aggregated<T>(source, stages, DEFAULT_MEASURE_TIMEOUT_MS);
+}
+
+/** What stopped a measure: `timeout`, or the code of the error. */
+export function Failure(measured: MeasureTimeout | MeasureError): string {
+  return measured.status === "timeout" ? "timeout" : measured.code;
 }
 
 export function FirstRow<T, R>(
