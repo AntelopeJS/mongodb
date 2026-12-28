@@ -462,30 +462,19 @@ export class AggregationPipeline extends PipelineCore {
     const index = GetIndex(this.schemaId, this.tableName, indexId);
     const indexFields = index.fields ?? [indexId];
 
-    let groupKey: string | Record<string, string>;
+    const groupKey = `$${group}`;
+    const setupStage: Document = {};
     if (indexFields.length === 1) {
-      groupKey = `$${group}`;
+      setupStage[group] = `$${this.getField(indexFields[0])}`;
     } else {
-      const groupKeyObj: Record<string, string> = {};
       for (const field of indexFields) {
-        groupKeyObj[field] = `$${group}.${field}`;
+        setupStage[`${group}.${field}`] = `$${this.getField(field)}`;
       }
-      groupKey = groupKeyObj;
     }
-
-    const groupSetup =
-      indexFields.length === 1
-        ? `$${this.getField(indexFields[0])}`
-        : Object.fromEntries(
-            indexFields.map((field) => [field, `$${this.getField(field)}`]),
-          );
-    const setupStage: Document = {
-      [group]: groupSetup,
-    };
     const setupAt = this.pipeline.length;
     const groupStage: Document = {
       _id: groupKey,
-      [group]: { $first: `$${group}` },
+      [group]: { $first: groupKey },
     };
     const fields: GroupMapperField[] = [];
     const pipelineInserter: ArgumentProvider = async (stages, scope) => {
@@ -501,8 +490,9 @@ export class AggregationPipeline extends PipelineCore {
     };
     const result = await DecodeFunction(stage.args[0], this.context, [
       pipelineInserter,
-      `$${group}`,
+      groupKey,
     ]);
+    const otherTableReads = this.pipeline.splice(setupAt);
     const split = SplitGroupFields(fields, root, {
       partitionBy: { k: { $ifNull: [groupKey, null] } },
       ...(sorted.length > 0 && {
@@ -520,7 +510,7 @@ export class AggregationPipeline extends PipelineCore {
       );
     }
     const keepsRow = this.wrappedObject || split.inPlace.length > 0;
-    this.pipeline.splice(setupAt, 0, {
+    this.pipeline.push({
       [keepsRow ? "$addFields" : "$project"]: setupStage,
     });
     Object.assign(groupStage, split.accumulators);
@@ -528,6 +518,7 @@ export class AggregationPipeline extends PipelineCore {
       ...split.beforeGroup,
       { $group: groupStage },
       ...split.afterGroup,
+      ...otherTableReads,
     );
     this.wrappedObject = undefined;
     this.setRoot(result);

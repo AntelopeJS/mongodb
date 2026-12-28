@@ -1,11 +1,13 @@
 import type { Document } from "mongodb";
 
+import { MAX_SLICE_COUNT } from "./expression";
 import {
   type GroupMapperStages,
   Holds,
   JoinRowStages,
   ReadInPlace,
 } from "./group-rows";
+import { NO_ROWS_FILTER } from "./pipeline-core";
 import { isDocument, ownEntry, Temporary } from "./utils";
 
 /** One field of a group mapper: the pipeline its stream compiled to, over the temporary `field`. */
@@ -22,23 +24,13 @@ export interface GroupWindow {
 }
 
 /**
- * A step that orders or slices the rows a field collected. `at` is the length of the field's
- * row-wise stages when the order came, so the order reads the field's value as it was then.
+ * An order of the rows ahead of any slice. `at` is the length of the field's row-wise stages when the
+ * order came, so the order reads the field's value as it was then.
  */
-type ArrayStep =
-  | { kind: "sort"; order: Document; at: number }
-  | {
-      kind: "slice";
-      operator: "$skip" | "$limit";
-      stage: Document;
-      constant: boolean;
-    };
-
-/**
- * One step on a field's array of rows after the `$group`: a `stage` that runs in a `$lookup` over
- * `$documents` of the rows, or a `rewrite` expression of the array.
- */
-type ArrayOperation = { stage: Document } | { rewrite: Document };
+interface RowOrder {
+  order: Document;
+  at: number;
+}
 
 const ROW_STAGES = new Set([
   "$addFields",
@@ -47,6 +39,8 @@ const ROW_STAGES = new Set([
   "$unset",
   "$lookup",
 ]);
+
+const SLICE_STAGES = new Set(["$skip", "$limit"]);
 
 const STAGE_NAMES = new Map([
   ["$group", "a reduction"],
@@ -57,8 +51,6 @@ const STAGE_NAMES = new Map([
   ["$unwind", "a join"],
   ["$unionWith", "a union"],
 ]);
-
-const VALUE = "v";
 
 function IsNumber<Value>(value: Value): value is Value & number {
   return typeof value === "number";
@@ -120,6 +112,45 @@ function SortCopy(
   };
 }
 
+/**
+ * The top-level fields of the value of `field` that `stages` read before one of them writes it anew,
+ * or undefined when they need it whole.
+ */
+function FieldsReadBeforeWrite(
+  field: string,
+  stages: Document[],
+): string[] | undefined {
+  const written = stages.findIndex(
+    (stage) =>
+      "$replaceRoot" in stage ||
+      ("$addFields" in stage &&
+        Object.hasOwn(Body(stage, "$addFields"), field)),
+  );
+  const early = stages.slice(0, written + 1);
+  const names = new Set<string>();
+  const readsWhole = (text: string) => {
+    const [, after] = text.split(field, 2);
+    if (after === undefined) {
+      return false;
+    }
+    if (!after.startsWith(".")) {
+      return true;
+    }
+    names.add(after.split(".")[1]);
+    return false;
+  };
+  const needsWhole = early.some(
+    (stage) =>
+      "$project" in stage ||
+      "$unset" in stage ||
+      Holds(
+        "$sort" in stage ? Object.keys(Body(stage, "$sort")) : stage,
+        readsWhole,
+      ),
+  );
+  return written < 0 || needsWhole ? undefined : [...names];
+}
+
 /** Walks the compiled stages of one mapper field and sorts each to its place around the `$group`. */
 class GroupFieldSplit {
   private readonly keepName = Temporary("groupkeep");
@@ -127,8 +158,9 @@ class GroupFieldSplit {
   private readonly fieldRef: string;
   /** The filters of the field so far: an expression, or `keep` once a stage wrote it on the row. */
   private gate?: unknown;
-  private sliced = false;
-  private readonly steps: ArrayStep[] = [];
+  private readonly orders: RowOrder[] = [];
+  /** The first slice and every stage behind it, which read the rows the `$group` collected. */
+  private readonly onCollected: Document[] = [];
   private readonly beforeGroup: Document[] = [];
   private readonly afterGroup: Document[] = [];
   private accumulators?: Document;
@@ -149,24 +181,27 @@ class GroupFieldSplit {
   public readsField(field: string): boolean {
     const path = `$${field}`;
     return Holds(
-      [this.beforeGroup, this.gate, this.accumulators],
+      [this.beforeGroup, this.gate, this.accumulators, this.onCollected],
       (text) => text === path || text.startsWith(`${path}.`),
     );
   }
 
-  /** Whether the only order of the field comes before its slices, so it can rank the rows before the `$group`. */
+  /** Whether the field has one order ahead of its slices, so it can rank the rows before the `$group`. */
   public get leadingOrder(): boolean {
-    const orders = this.steps.filter((step) => step.kind === "sort");
-    return orders.length === 1 && this.steps[0]?.kind === "sort";
+    return this.orders.length === 1;
   }
 
   public add(stage: Document) {
-    const [operator, value] = Single(stage);
+    const [operator] = Single(stage);
     if (this.accumulators) {
       if (!ROW_STAGES.has(operator)) {
         Refuse(`${Describe(operator)} after a reduction`);
       }
       this.afterGroup.push(stage);
+      return;
+    }
+    if (SLICE_STAGES.has(operator) || this.onCollected.length > 0) {
+      this.addToCollected(operator, stage);
       return;
     }
     switch (operator) {
@@ -175,21 +210,10 @@ class GroupFieldSplit {
       case "$match":
         return this.filter(Body(stage, operator));
       case "$sort":
-        this.steps.push({
-          kind: "sort",
+        this.orders.push({
           order: Body(stage, operator),
           at: this.beforeGroup.length,
         });
-        return;
-      case "$skip":
-      case "$limit":
-        this.steps.push({
-          kind: "slice",
-          operator: operator === "$skip" ? "$skip" : "$limit",
-          stage,
-          constant: IsNumber(value),
-        });
-        this.sliced = true;
         return;
       default:
         if (!ROW_STAGES.has(operator)) {
@@ -204,12 +228,21 @@ class GroupFieldSplit {
     }
   }
 
+  private addToCollected(operator: string, stage: Document) {
+    const isAllowed =
+      SLICE_STAGES.has(operator) ||
+      ROW_STAGES.has(operator) ||
+      operator === "$sort" ||
+      stage.$match === NO_ROWS_FILTER;
+    if (!isAllowed) {
+      Refuse(`${Describe(operator)} after slice or nth`);
+    }
+    this.onCollected.push(stage);
+  }
+
   private reduce(group: Document) {
     if (group._id !== null) {
       Refuse("a nested group with a non-null key");
-    }
-    if (this.sliced) {
-      Refuse("a reduction after slice or nth");
     }
     this.accumulators = Object.fromEntries(
       Entries(group).filter(([name]) => name !== "_id"),
@@ -217,9 +250,6 @@ class GroupFieldSplit {
   }
 
   private filter(match: Document) {
-    if (this.sliced) {
-      Refuse("a filter after slice or nth");
-    }
     const condition: unknown = match.$expr;
     if (condition === undefined) {
       Refuse("a filter that is not an expression");
@@ -292,7 +322,8 @@ class GroupFieldSplit {
    * The field's stages once the mapper is known. With `rankFirst`, the field's one order runs as a
    * `$sort` among its row-wise stages, so the rows reach the `$group` in that order. Otherwise each
    * order copies the values its keys read into the row the field collects, and runs on those copies
-   * after the `$group`. With `inlineGate`, the filters of a reduction run inside its accumulator.
+   * after the `$group`. A row that is sliced there holds only what the stages behind the slice read.
+   * With `inlineGate`, the filters of a reduction run inside its accumulator.
    */
   public finish(rankFirst: boolean, inlineGate: boolean): GroupMapperStages {
     const { beforeGroup, afterGroup, accumulators } = this;
@@ -306,37 +337,38 @@ class GroupFieldSplit {
         afterGroup,
       };
     }
-    const element: Document = { [VALUE]: this.fieldRef };
-    const operations: ArrayOperation[] = [];
+    const names = FieldsReadBeforeWrite(this.field, this.onCollected);
+    const element: Document = {
+      [this.field]: names
+        ? Object.fromEntries(
+            names.map((name) => [name, `${this.fieldRef}.${name}`]),
+          )
+        : this.fieldRef,
+    };
+    const sorts: Document[] = [];
     const rows = [...beforeGroup];
-    for (const [index, step] of this.steps.entries()) {
-      if (step.kind === "slice") {
-        operations.push(this.slice(step));
-        continue;
-      }
-      const at = step.at + rows.length - beforeGroup.length;
+    for (const [index, { order, at }] of this.orders.entries()) {
+      const position = at + rows.length - beforeGroup.length;
       if (rankFirst) {
-        rows.splice(at, 0, { $sort: step.order });
+        rows.splice(position, 0, { $sort: order });
         continue;
       }
-      const copy = this.copyOrder(step.order, `s${index}`);
-      rows.splice(at, 0, copy.capture);
+      const copy = this.copyOrder(order, `s${index}`);
+      rows.splice(position, 0, copy.capture);
       element[`s${index}`] = copy.value;
-      operations.push({ stage: copy.sort });
+      sorts.push(copy.sort);
     }
-    const copies = Object.keys(element).length > 1;
+    const isSliced = this.onCollected.length > 0;
+    const isWrapped = isSliced || sorts.length > 0;
     const conditions: unknown[] = [];
     if (this.gate !== undefined) {
       conditions.push(this.keep);
     }
-    if (copies) {
+    if (isWrapped && !isSliced) {
       conditions.push({ $ne: [{ $type: this.fieldRef }, "missing"] });
     }
-    const collected = copies ? element : this.fieldRef;
-    const rewrites: Document[] = [];
-    if (operations.length > 0) {
-      rewrites.push(...this.arrayStages(operations, copies));
-    }
+    const collected = isWrapped ? element : this.fieldRef;
+    const rewrites = isWrapped ? this.collectedStages(sorts) : [];
     if (this.singleElement) {
       rewrites.push({
         $addFields: {
@@ -393,70 +425,80 @@ class GroupFieldSplit {
   }
 
   /**
-   * A slice whose count is a number runs as the `$skip` or `$limit` stage it compiled to, so it
-   * reads the count as a top-level query does. A count computed per group, such as the group key,
-   * slices the array with `$slice`, since those stages take only a constant.
+   * A slice of the collected rows as an expression, or undefined when `stage` is none or has to run
+   * among the `pending` stages: behind a `$sort`, which then ranks only the rows it keeps, or with a
+   * negative number, which MongoDB refuses there as in a top-level query. Elsewhere MongoDB 8.0 answers
+   * wrong rows for a `$limit` over `$documents`.
    */
-  private slice(step: Extract<ArrayStep, { kind: "slice" }>): ArrayOperation {
-    const { operator, stage, constant } = step;
-    if (constant) {
-      return { stage };
+  private sliceOf(stage: Document, pending: Document[]): Document | undefined {
+    const [operator, count] = Single(stage);
+    const previous =
+      pending.filter((entry) => !("$skip" in entry)).at(-1) ?? {};
+    if (
+      !SLICE_STAGES.has(operator) ||
+      (IsNumber(count) && (count < 0 || "$sort" in previous))
+    ) {
+      return undefined;
     }
-    const count: unknown = ownEntry(stage, operator);
     const array = this.fieldRef;
-    return {
-      rewrite:
-        operator === "$skip"
-          ? { $slice: [array, count, { $max: [{ $size: array }, 1] }] }
-          : { $slice: [array, count] },
-    };
+    const most = IsNumber(count) ? Math.min(count, MAX_SLICE_COUNT) : count;
+    return operator === "$skip"
+      ? { $slice: [array, most, { $max: [{ $size: array }, 1] }] }
+      : { $slice: [array, most] };
   }
 
   /**
-   * Runs the field's orders and slices on its array of rows, each row as `{ v: row }` unless it
-   * carries order copies. Consecutive stages share one `$lookup` over `$documents` of the rows.
+   * Runs `stages` in a `$lookup` over `$documents` of the collected rows, each held under the name of
+   * the field, so a row stage reads it as it reads a row ahead of the `$group`, beside the group's
+   * other fields.
    */
-  private arrayStages(
-    operations: ArrayOperation[],
-    copies: boolean,
-  ): Document[] {
+  private overRows(stages: Document[]): Document {
+    const others = { $unsetField: { field: this.field, input: "$$ROOT" } };
+    const besideOthers = stages.some((stage) =>
+      ROW_STAGES.has(Single(stage)[0]),
+    )
+      ? [{ $replaceWith: { $mergeObjects: ["$$others", "$$ROOT"] } }]
+      : [];
+    return {
+      $lookup: {
+        let: { rows: this.fieldRef, others },
+        pipeline: [
+          { $documents: "$$rows" },
+          ...besideOthers,
+          ...stages,
+          { $project: { _id: 0, [this.field]: 1 } },
+        ],
+        as: this.field,
+      },
+    };
+  }
+
+  /** The stages that order the collected rows by `sorts`, run the stages behind the first slice, and unwrap the rows. */
+  private collectedStages(sorts: Document[]): Document[] {
     const array = this.fieldRef;
-    const result: Document[] = copies
-      ? []
-      : [
-          {
-            $addFields: {
-              [this.field]: {
-                $map: { input: array, in: { [VALUE]: "$$this" } },
-              },
-            },
-          },
-        ];
-    let stages: Document[] = [];
+    const result: Document[] = [];
+    let pending = [...sorts];
     const flush = () => {
-      if (stages.length > 0) {
-        result.push({
-          $lookup: {
-            let: { rows: array },
-            pipeline: [{ $documents: "$$rows" }, ...stages],
-            as: this.field,
-          },
-        });
-        stages = [];
+      if (pending.length > 0) {
+        result.push(this.overRows(pending));
+        pending = [];
       }
     };
-    for (const operation of operations) {
-      if ("stage" in operation) {
-        stages.push(operation.stage);
+    for (const stage of this.onCollected) {
+      const slice = this.sliceOf(stage, pending);
+      if (!slice) {
+        pending.push(stage);
         continue;
       }
       flush();
-      result.push({ $addFields: { [this.field]: operation.rewrite } });
+      result.push({ $addFields: { [this.field]: slice } });
     }
     flush();
     result.push({
       $addFields: {
-        [this.field]: { $map: { input: array, in: `$$this.${VALUE}` } },
+        [this.field]: {
+          $map: { input: array, in: `$$this.${this.field}` },
+        },
       },
     });
     return result;
@@ -497,8 +539,9 @@ function FieldsReadByRows(splits: GroupFieldSplit[]): Set<GroupFieldSplit> {
  * before the `$group`, as a top-level `orderBy` does, and the field collects only its values.
  * Otherwise an order copies the values its keys read (`SortCopy`) into each row the field collects,
  * so the rows its sibling fields read keep their order. After the `$group`, a field's remaining
- * orders and its slices run in a `$lookup` over `$documents` of its rows. A filter or a reduction
- * after a slice, anything but a row stage after a reduction, and a join or a union are refused.
+ * orders, its first slice and every stage behind it run on its rows alone, in a `$lookup` over
+ * `$documents` of them or as a `$slice`. A filter or a reduction after a slice, anything but a row
+ * stage after a reduction, and a join or a union are refused.
  *
  * Unless a field reads another one, a field reads the rows themselves when it can (`ReadInPlace`),
  * a reduction's filters run inside its accumulator unless a later row stage needs them on the row,
@@ -534,6 +577,7 @@ export function SplitGroupFields(
   for (const split of splits) {
     let stages = split.finish(split === rankFirst, independent);
     if (windowed.has(split)) {
+      accumulators[split.field] = { $first: `$${split.field}` };
       rowStages.push([
         ...stages.beforeGroup,
         { $setWindowFields: { ...window, output: stages.accumulators } },
