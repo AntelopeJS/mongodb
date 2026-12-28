@@ -13,9 +13,9 @@ import type {
 } from "@antelopejs/interface-database-catalog";
 import type { Document } from "mongodb";
 
-import type { DeclaredKind } from "../database/external-descriptor";
+import type { DeclaredKind, KeyClass } from "../database/external-descriptor";
 import { ReadExpression } from "../database/external-read";
-import { type Located, Locate, SelectColumns } from "./locate";
+import { Locate, SelectColumns } from "./locate";
 import {
   FirstRow,
   Mapped,
@@ -36,6 +36,12 @@ const LABEL_MAX_LENGTH = 80;
 const TIME_AXIS_FILLED_SHARE = 0.9;
 const TIME_AXIS_MIN_MONTHS = 3;
 const MONTHS_PER_YEAR = 12;
+/** The last millisecond a JavaScript `Date` can hold, and the first one when negated. */
+const MAX_DATE_MS = 8.64e15;
+/** The years 0 to 9999, the ones `$dateToString` can write. */
+const FIRST_MONTH_MS = Date.parse("0000-01-01T00:00:00.000Z");
+const LAST_MONTH_MS = Date.parse("9999-12-31T23:59:59.999Z");
+const ID_FIELD = "_id";
 const IDENTIFIER_TYPES = /^(objectId|uuid) /;
 
 const PROFILED_KINDS = new Map<string, DeclaredKind>([
@@ -44,6 +50,15 @@ const PROFILED_KINDS = new Map<string, DeclaredKind>([
   ["boolean", "boolean"],
   ["date", "date"],
 ]);
+/** The kind each key type class is profiled as. Registration declares every key a string. */
+const KEY_KINDS: Record<KeyClass, DeclaredKind> = {
+  objectId: "string",
+  uuid: "string",
+  string: "string",
+  number: "number",
+  date: "date",
+  object: "object",
+};
 const TRAITS: readonly ColumnTrait[] = [
   "enum-like",
   "identifier-like",
@@ -82,8 +97,14 @@ interface GroupRow {
   rows: number;
 }
 
-function Profiled(description: ColumnDescription): ProfiledColumn | undefined {
-  const kind = PROFILED_KINDS.get(description.accepts[0]?.declared ?? "");
+function Profiled(
+  description: ColumnDescription,
+  key: KeyClass | undefined,
+): ProfiledColumn | undefined {
+  const isKey = description.name === ID_FIELD;
+  const kind = isKey
+    ? key && KEY_KINDS[key]
+    : PROFILED_KINDS.get(description.accepts[0]?.declared ?? "");
   if (!kind) {
     return undefined;
   }
@@ -92,7 +113,14 @@ function Profiled(description: ColumnDescription): ProfiledColumn | undefined {
     kind,
     value: {
       $project: {
-        v: ReadExpression({ field: description.name, kind, nativeTypes: [] }),
+        v:
+          isKey && kind !== "string"
+            ? `$${ID_FIELD}`
+            : ReadExpression({
+                field: description.name,
+                kind,
+                nativeTypes: [],
+              }),
       },
     },
     isIdentifier: IDENTIFIER_TYPES.test(description.native),
@@ -129,25 +157,34 @@ async function Distinct(
   );
 }
 
+/** The dates from `first` to `last`. The server stores later and earlier ones, as any 64-bit count of milliseconds. */
+function DatesBetween(first: number, last: number): Document {
+  return { $match: { v: { $gte: new Date(first), $lte: new Date(last) } } };
+}
+
 function RangeEnd(value: number | Date): number | string {
   return value instanceof Date ? value.toISOString() : value;
 }
 
 /**
  * The stages of a range. The ends of a number field are taken over the stored values counted at
- * least {@link CATEGORY_MIN_ROWS} times, so a value seen fewer times is never an end. A date keeps
- * its true ends, which the `time-axis` trait reads.
+ * least {@link CATEGORY_MIN_ROWS} times, so a value seen fewer times is never an end, and neither is
+ * NaN, which is no number. A date field keeps the true ends of the dates JavaScript can hold, which
+ * the `time-axis` trait reads.
  */
 function RangeStages(column: ProfiledColumn): Document[] {
   if (column.kind !== "number") {
     return [
       column.value,
+      DatesBetween(-MAX_DATE_MS, MAX_DATE_MS),
       { $group: { _id: null, min: { $min: "$v" }, max: { $max: "$v" } } },
     ];
   }
   const path = `$${column.description.name}`;
   return [
-    { $match: { $expr: { $isNumber: path } } },
+    {
+      $match: { $expr: { $and: [{ $isNumber: path }, { $ne: [path, NaN] }] } },
+    },
     { $group: { _id: path, rows: { $sum: 1 } } },
     { $match: { rows: { $gte: CATEGORY_MIN_ROWS } } },
     { $group: { _id: null, min: { $min: "$_id" }, max: { $max: "$_id" } } },
@@ -210,7 +247,8 @@ function AsCategories(rows: GroupRow[]): Categories {
 /**
  * The categories of the values `value` projects as `v`: the {@link CATEGORY_LIMIT} most frequent
  * values counted at least {@link CATEGORY_MIN_ROWS} times. The next most frequent value and every
- * rarer one are folded into one `_id: null` row by the server, so they never leave the database.
+ * rarer one are folded into one `_id: null` row by the server, so they never leave the database. A
+ * binary value is folded too: a category is a text, a number or a boolean.
  */
 export async function CategoriesOf(
   source: Source,
@@ -234,6 +272,7 @@ export async function CategoriesOf(
                 $and: [
                   { $gte: ["$top.rows", CATEGORY_MIN_ROWS] },
                   { $lt: ["$index", CATEGORY_LIMIT] },
+                  { $ne: [{ $type: "$top._id" }, "binData"] },
                 ],
               },
               "$top._id",
@@ -256,7 +295,7 @@ async function Months(
   return Mapped(
     await Measured<{ _id: string; rows: number }>(source, [
       column.value,
-      { $match: { v: { $type: "date" } } },
+      DatesBetween(FIRST_MONTH_MS, LAST_MONTH_MS),
       {
         $group: {
           _id: {
@@ -296,11 +335,16 @@ function Filled(facts: TraitFacts): number {
     : facts.rows - nulls;
 }
 
+function HasFewValues(facts: TraitFacts): boolean {
+  const distinct = ValueOf(facts.profile.distinct) ?? 0;
+  return distinct > 0 && distinct <= CATEGORY_LIMIT;
+}
+
 const TRAIT_RULES: Record<ColumnTrait, (facts: TraitFacts) => boolean> = {
   "enum-like": (facts) =>
     facts.column.description.enumLabels !== undefined ||
     (facts.profile.categories !== undefined &&
-      (ValueOf(facts.profile.distinct) ?? Infinity) <= CATEGORY_LIMIT &&
+      HasFewValues(facts) &&
       (facts.rows ?? 0) >= ENUM_LIKE_MIN_ROWS),
   "identifier-like": (facts) =>
     (facts.rows ?? 0) > 0 &&
@@ -328,7 +372,8 @@ const TRAIT_RULES: Record<ColumnTrait, (facts: TraitFacts) => boolean> = {
     );
   },
   measure: (facts) =>
-    facts.column.kind === "number" && facts.column.description.name !== "_id",
+    facts.column.kind === "number" &&
+    facts.column.description.name !== ID_FIELD,
 };
 
 function TraitsOf(facts: TraitFacts): ColumnTrait[] {
@@ -368,10 +413,7 @@ async function ProfileColumn(
   return profile;
 }
 
-async function RowsOf(
-  located: Located,
-  source: Source,
-): Promise<Measure<RowCount>> {
+async function RowsOf(source: Source): Promise<Measure<RowCount>> {
   if (source.sample) {
     return {
       status: "ok",
@@ -380,10 +422,7 @@ async function RowsOf(
   }
   return Mapped(
     Count(await Measured<CountRow>(source, [{ $count: "n" }])),
-    (rows) => ({
-      rows,
-      exact: located.kind !== "view",
-    }),
+    (rows) => ({ rows, exact: true }),
   );
 }
 
@@ -397,10 +436,10 @@ export async function ProfileRelation(
   const located = await Locate(request.relation);
   const descriptions = SelectColumns(located, request.columns);
   const { source } = located;
-  const rows = await RowsOf(located, source);
+  const rows = await RowsOf(source);
   const measuredRows = source.sample?.rows ?? ValueOf(rows)?.rows;
   const columns = descriptions
-    .map(Profiled)
+    .map((description) => Profiled(description, located.key))
     .filter((column): column is ProfiledColumn => column !== undefined);
   return {
     relation: request.relation,
