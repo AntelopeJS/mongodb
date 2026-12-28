@@ -18,6 +18,7 @@ import {
 } from "./indexes";
 import { GetCollection } from "../../connection";
 import { ToChangeEvent } from "./change-event";
+import { TakeHeldRows } from "./held-rows";
 import { ForgetRefusedHint } from "./index-hints";
 import { RequirePreImages } from "./instance-scope";
 import type { BsonDocument, BsonValue } from "./external-read";
@@ -226,13 +227,16 @@ export class PipelineCore {
   /** The values of the pipeline's rows, or its one element, undefined when no row holds it. */
   protected async readRows(): Promise<BsonValue> {
     const collection = await GetCollection(this.collection);
-    const rows = await this.readWithOptions(collection, (options) =>
-      collection.aggregate(this.pipeline, options).toArray(),
-    );
-    const result: BsonValue[] = [];
-    for (const element of rows) {
-      result.push(this.rowValue(element));
-    }
+    const result = await this.readWithOptions(collection, async (options) => {
+      const values: BsonValue[] = [];
+      const take = (row: Document) => values.push(this.rowValue(row));
+      const cursor = collection.aggregate(this.pipeline, options);
+      for await (const row of cursor) {
+        take(row);
+        await TakeHeldRows(cursor, take);
+      }
+      return values;
+    });
     if (this.singleElement) {
       return result[0];
     }
@@ -257,8 +261,8 @@ export class PipelineCore {
   /**
    * The cursor's next batch: the row it waits for, then every row the driver already holds, without
    * fetching more. A query for one value that meets no row yields the default that `run` answers. An
-   * empty batch means the cursor is exhausted, or was closed before its first row arrived. A read
-   * after a close that came later rejects.
+   * empty batch means the cursor is exhausted, or was closed before the batch was whole. A read after
+   * a close that came later rejects.
    */
   public async readCursor(): Promise<CursorValue[]> {
     const isFirstRead = !this.cursor;
@@ -269,10 +273,12 @@ export class PipelineCore {
       return answersDefault ? [this.emptyAnswer()] : [];
     }
     const batch = [this.cursorValue(row)];
-    for (const buffered of this.cursor?.readBufferedDocuments() ?? []) {
-      batch.push(this.cursorValue(buffered));
+    if (this.cursor) {
+      await TakeHeldRows(this.cursor, (held) =>
+        batch.push(this.cursorValue(held)),
+      );
     }
-    return batch;
+    return this.isClosed ? [] : batch;
   }
 
   /** The value the cursor yields for one row: its change event on a change stream, else its row value. */

@@ -1,0 +1,26 @@
+import { setImmediate } from "node:timers/promises";
+import type { AggregationCursor, Document } from "mongodb";
+
+/** How long a read decodes rows before it lets the other work of the process run. */
+const DECODING_SLICE_MS = 5;
+
+/**
+ * Hands to `take` each row `cursor` already holds, without fetching more. One reply of the server holds
+ * up to 16 MB of rows, which take hundreds of milliseconds to decode, so other work runs between two
+ * slices of them.
+ */
+export async function TakeHeldRows(
+  cursor: AggregationCursor<Document>,
+  take: (row: Document) => void,
+): Promise<void> {
+  let sliceEnd = performance.now() + DECODING_SLICE_MS;
+  let [row] = cursor.readBufferedDocuments(1);
+  while (row) {
+    take(row);
+    if (performance.now() >= sliceEnd) {
+      await setImmediate();
+      sliceEnd = performance.now() + DECODING_SLICE_MS;
+    }
+    [row] = cursor.readBufferedDocuments(1);
+  }
+}
