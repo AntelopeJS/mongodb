@@ -2,8 +2,13 @@ import sinon from "sinon";
 import { expect } from "chai";
 import { Logging } from "@antelopejs/interface-core/logging";
 import { internal as mongoInternal } from "@antelopejs/interface-mongodb";
-import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
+import {
+  Schema,
+  type SchemaDefinition,
+} from "@antelopejs/interface-database/schema";
 import { internal as coreInternal } from "@antelopejs/interface-core/internal";
+
+import { IsDuplicateKeyError } from "@antelopejs/interface-database";
 
 import * as connection from "../connection";
 import { destroy, start, stop } from "../index";
@@ -25,6 +30,7 @@ import {
 
 const REAL_SCHEMA_ID = "schema-drain-integration";
 const RESUMED_SCHEMA_ID = "schema-resume-integration";
+const LATE_SCHEMA_ID = "schema-late-integration";
 const RESUMED_TABLE_COUNT = 20;
 const DRAIN_GRACE_PERIOD_MS = 2_000;
 const DRAIN_GRACE_WARNING =
@@ -86,6 +92,7 @@ describe("schema initialization stop", () => {
     Schemas.unregister("first");
     Schemas.unregister(REAL_SCHEMA_ID);
     Schemas.unregister(RESUMED_SCHEMA_ID);
+    Schemas.unregister(LATE_SCHEMA_ID);
   });
 
   stopAndDestroyCases();
@@ -209,6 +216,33 @@ function realInitializationCases() {
         await reconnect(url, database);
       }
     }
+  });
+
+  it("builds the unique index of a schema registered while stopped once it starts", async () => {
+    stop();
+    const late = new Schema<{ users: { _id: string; email: string } }>(
+      LATE_SCHEMA_ID,
+      { users: { fields: {}, indexes: { email: { unique: true } } } },
+    );
+    const insert = (_id: string) =>
+      late
+        .instance("tenant")
+        .table("users")
+        .insert({ _id, email: "same@example.com" })
+        .run();
+    try {
+      const refusal = await insert("early").catch((error: unknown) => error);
+      expect(refusal)
+        .to.be.instanceOf(Error)
+        .with.property("message")
+        .that.includes(`"${LATE_SCHEMA_ID}" is not initialized`);
+    } finally {
+      start();
+    }
+
+    expect(await insert("first")).to.deep.equal(["first"]);
+    const duplicate = await insert("second").catch((error: unknown) => error);
+    expect(IsDuplicateKeyError(duplicate)).to.equal(true);
   });
 
   it("stops a real initialization early and completes the schema on restart", async () => {
