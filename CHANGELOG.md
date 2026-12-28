@@ -1,5 +1,65 @@
 # Changelog
 
+## v1.11.0
+
+[compare changes](https://github.com/AntelopeJS/mongodb/compare/v1.10.0...v1.11.0)
+
+### 🔥 Performance
+
+- **database:** Join on _id without a query for each row ([#252](https://github.com/AntelopeJS/mongodb/pull/252))
+- **database:** Decode a large reply in slices ([#255](https://github.com/AntelopeJS/mongodb/pull/255))
+- **database:** Insert new rows in groups before upserting ([#260](https://github.com/AntelopeJS/mongodb/pull/260))
+- **external:** List the collections of a schema in one command ([#261](https://github.com/AntelopeJS/mongodb/pull/261))
+- **catalog:** Read each fact once per catalog call ([#262](https://github.com/AntelopeJS/mongodb/pull/262))
+- **database:** Answer a group after a map without its working arrays ([#263](https://github.com/AntelopeJS/mongodb/pull/263))
+- **database:** Read the facts of an external table together ([#264](https://github.com/AntelopeJS/mongodb/pull/264))
+- **database:** Answer a page of up to 1,000 rows in one trip ([#272](https://github.com/AntelopeJS/mongodb/pull/272))
+- **database:** Bound a join on a key that a row lacks ([#275](https://github.com/AntelopeJS/mongodb/pull/275))
+- **database:** Serve list, prefix and default filters through an index ([#257](https://github.com/AntelopeJS/mongodb/pull/257))
+- **connection:** Read every table in one listing at a warm start ([#258](https://github.com/AntelopeJS/mongodb/pull/258))
+- **external:** Read ranges and joins on _id through an index ([#259](https://github.com/AntelopeJS/mongodb/pull/259))
+
+### 🩹 Fixes
+
+- **database:** Correct wrong answers found by a full review ([#250](https://github.com/AntelopeJS/mongodb/pull/250))
+- **external:** Convert numbers and number keys exactly ([#251](https://github.com/AntelopeJS/mongodb/pull/251))
+- **database:** Run the stages behind a group mapper slice on the rows it keeps ([#265](https://github.com/AntelopeJS/mongodb/pull/265))
+- **database:** Answer subqueries, defaults and lists that stages behind them read ([#273](https://github.com/AntelopeJS/mongodb/pull/273))
+- **catalog:** Describe nulls, arrays, indexes and unreadable collections as they are ([#276](https://github.com/AntelopeJS/mongodb/pull/276))
+- **catalog:** Profile keys, far dates, NaN, binary and empty fields as they are ([#277](https://github.com/AntelopeJS/mongodb/pull/277))
+- **external:** Refuse a fraction in a string field of Longs ([#268](https://github.com/AntelopeJS/mongodb/pull/268))
+- **connection:** Build a unique index on a field named text as an ordered index ([#269](https://github.com/AntelopeJS/mongodb/pull/269))
+- **schema:** Build at start a schema registered while the module is stopped ([#270](https://github.com/AntelopeJS/mongodb/pull/270))
+- **external:** Read by key behind a filter, and any clustered collection ([#271](https://github.com/AntelopeJS/mongodb/pull/271))
+- **database:** Answer no old value where a change event recorded none ([#274](https://github.com/AntelopeJS/mongodb/pull/274))
+- **external:** Write the rows a query selects, and find number keys by their text ([#266](https://github.com/AntelopeJS/mongodb/pull/266))
+- **external:** Compare and join a UUID as the text a row answers ([#281](https://github.com/AntelopeJS/mongodb/pull/281))
+- **external:** Write only dates to a date field and text to a string field ([#267](https://github.com/AntelopeJS/mongodb/pull/267))
+- **deps:** Move to interface-database 0.5 ([#283](https://github.com/AntelopeJS/mongodb/pull/283))
+
+### 💅 Refactors
+
+- **database:** Keep the conflict upserts and the joins of answered rows in their own files ([#280](https://github.com/AntelopeJS/mongodb/pull/280))
+
+### 📖 Documentation
+
+- **readme:** Size the connection pool for change feeds ([#279](https://github.com/AntelopeJS/mongodb/pull/279))
+
+### 🏡 Chore
+
+- **deps:** Update non-major dependencies ([#253](https://github.com/AntelopeJS/mongodb/pull/253))
+- **deps:** Update pnpm to v10.34.10 ([#254](https://github.com/AntelopeJS/mongodb/pull/254))
+- **deps:** Update antelopejs packages ([#256](https://github.com/AntelopeJS/mongodb/pull/256))
+
+### ✅ Tests
+
+- End the loops of a failed test, and judge a check only on what it ran ([#278](https://github.com/AntelopeJS/mongodb/pull/278))
+- Remove 27 redundant tests and cut a full run from 89 s to 48 s ([#282](https://github.com/AntelopeJS/mongodb/pull/282))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v1.10.0
 
 [compare changes](https://github.com/AntelopeJS/mongodb/compare/v1.9.5...v1.10.0)
