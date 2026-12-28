@@ -13,6 +13,7 @@ import type { ExternalCollection, KeyClass } from "./external-descriptor";
 import {
   type BsonValue,
   IsKeyScalar,
+  JoinKey,
   KeyExpression,
   KeyMatch,
   KeyValues,
@@ -87,7 +88,7 @@ export function KeyGetMatch(
   const keyClass = RequireKey(external);
   return IsConstantKeys(key)
     ? KeyMatch(keyClass, [key])
-    : { $expr: { $eq: ["$_id", KeyExpression(keyClass, decoded)] } };
+    : { $expr: { $eq: ["$_id", JoinKey(KeyExpression(keyClass, decoded))] } };
 }
 
 /**
