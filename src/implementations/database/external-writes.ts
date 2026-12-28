@@ -18,19 +18,18 @@ import { TimeLimit } from "./external-probe";
 import {
   type BsonDocument,
   type BsonValue,
-  ConstantKind,
+  KeyMatch,
   KeyText,
-  KeyValues,
 } from "./external-read";
 import { KeylessWriteRefusal } from "./external-refusals";
 import { FiltersOnIds, MatchesOnStoredRows } from "./table-writes";
+import { isDocument, Temporary } from "./utils";
 
 /** How an insert treats a document whose `_id` already exists. */
 type ConflictMode = "update" | "replace";
 
 type NativeCollection = Collection<Document>;
 
-const NOTHING: Document = { _id: { $in: [] } };
 const CANONICAL = { relaxed: false };
 
 /** Where a write reads what it is about to change: a secondary may be behind. */
@@ -56,11 +55,28 @@ function RenderKey(key: KeyClass, value: BsonValue): string {
   return KEY_RENDERING_BY_CLASS.get(key)?.(value) ?? "";
 }
 
-/** An `_id` an aggregation answered, rendered or native, as the native key. */
-function NativeKey(key: KeyClass, id: BsonValue): BsonValue {
-  return ConstantKind(id) === "string" && key !== "string"
-    ? KeyValues(key, [id])[0]
-    : id;
+/**
+ * The `_id`s the selection answers, as stored. The projection that normalizes the rows renders
+ * them, and two stored keys may read as one text, so it carries the stored one along.
+ */
+async function StoredIds(
+  native: NativeCollection,
+  pipeline: Document[],
+): Promise<BsonValue[]> {
+  const stored = Temporary("key");
+  const stages = pipeline.map((stage) => {
+    const projection: unknown = stage.$project;
+    return isDocument(projection)
+      ? { $project: { ...projection, [stored]: "$_id" } }
+      : stage;
+  });
+  const rows = await native
+    .aggregate<BsonDocument>(
+      [...stages, { $project: { _id: { $ifNull: [`$${stored}`, "$_id"] } } }],
+      { readPreference: PRIMARY, ...TimeLimit() },
+    )
+    .toArray();
+  return rows.map((row) => row._id);
 }
 
 function KeyClassOf(collection: ExternalCollection): KeyClass {
@@ -77,23 +93,14 @@ function KeyClassOf(collection: ExternalCollection): KeyClass {
  * documents, which a document may no longer pass by then.
  */
 async function WriteTargets(
-  collection: ExternalCollection,
   native: NativeCollection,
   pipeline: Document[],
 ): Promise<Document[]> {
-  const key = KeyClassOf(collection);
   const { matches, isWholePipeline } = MatchesOnStoredRows(pipeline);
   if (isWholePipeline) {
     return [matches.length > 0 ? { $and: matches } : {}];
   }
-  const rows = await native
-    .aggregate([...pipeline, { $project: { _id: 1 } }], {
-      readPreference: PRIMARY,
-      ...TimeLimit(),
-    })
-    .toArray();
-  const ids = rows.map((row: BsonDocument) => NativeKey(key, row._id));
-  return FiltersOnIds(ids, matches);
+  return FiltersOnIds(await StoredIds(native, pipeline), matches);
 }
 
 function KeyFilter(key: BsonValue): Document {
@@ -104,11 +111,7 @@ function KeyAssertion(
   collection: ExternalCollection,
   key: BsonValue,
 ): Document {
-  if (key === undefined) {
-    return {};
-  }
-  const [parsed] = KeyValues(KeyClassOf(collection), [key]);
-  return parsed === undefined ? NOTHING : { _id: { $eq: parsed } };
+  return key === undefined ? {} : KeyMatch(KeyClassOf(collection), [key]);
 }
 
 function UpdatePipeline(fields: Document, removed: string[]): Document[] {
@@ -238,7 +241,7 @@ async function Run(
     const values = [write.value].flat();
     return Insert(collection, native, values, write.conflict);
   }
-  const targets = await WriteTargets(collection, native, write.pipeline);
+  const targets = await WriteTargets(native, write.pipeline);
   if (write.kind === "delete") {
     let deleted = 0;
     for (const target of targets) {
