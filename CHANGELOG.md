@@ -4,6 +4,12 @@
 
 [compare changes](https://github.com/AntelopeJS/mongodb/compare/v1.10.0...v1.11.0)
 
+### ⚠️ Upgrade notes
+
+- On an external collection, a `date` field now takes only a `Date` or an ISO 8601 text of a real day, such as `2024-01-02` or `2024-01-02T10:00:00Z`. Other text, such as `Order 5`, `2024-02-31`, `01/02/2024` or `Tue, 02 Jan 2024 10:00:00 GMT`, now refuses the write, and the error names the field. It used to store any date that JavaScript read in the text.
+- On an external collection, an update that writes text to a `string` field now stores that text, also over a date that the document holds. It used to store a date read from the text, which then read as null. Documents that already hold such a date are not repaired.
+- A join on `_id` of an owned table, whose other side only selects its instance or plucks fields, now runs `$sortArray`, which needs MongoDB 5.2 or later: 6.0 or later among the major releases. The join it replaces needed 5.0. Upgrade an older server before this version. Such a join also fails when one row joins more than 100 MB of whole documents.
+
 ### 🔥 Performance
 
 - **database:** Join on _id without a query for each row ([#252](https://github.com/AntelopeJS/mongodb/pull/252))
