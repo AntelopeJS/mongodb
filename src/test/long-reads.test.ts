@@ -1,7 +1,8 @@
 import { expect } from "chai";
+import type { CommandStartedEvent } from "mongodb";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { GetCollection } from "../connection";
+import { GetCollection, GetDatabase } from "../connection";
 import { collectionName } from "../implementations/database/utils";
 
 interface Task {
@@ -15,6 +16,7 @@ const SCHEMA_ID = "long-reads";
 const INSTANCE = "tenant";
 const ROWS = 30_000;
 const ROUNDS = 3;
+const PAGE = 1000;
 
 const schema = new Schema<{ tasks: Task }>(SCHEMA_ID, {
   tasks: { fields: {}, indexes: {} },
@@ -43,6 +45,22 @@ async function longestPause(read: () => Promise<void>): Promise<number> {
     pauses.push(longest);
   }
   return Math.min(...pauses);
+}
+
+/** How many times `read` goes back to the server for more rows. */
+async function furtherTrips(read: () => Promise<void>): Promise<number> {
+  const { client } = await GetDatabase();
+  let trips = 0;
+  const count = (event: CommandStartedEvent) => {
+    trips += event.commandName === "getMore" ? 1 : 0;
+  };
+  client.on("commandStarted", count);
+  try {
+    await read();
+  } finally {
+    client.off("commandStarted", count);
+  }
+  return trips;
 }
 
 describe("a read of many rows", () => {
@@ -90,5 +108,23 @@ describe("a read of many rows", () => {
     });
 
     expect(pause).to.be.below(wholeReply / 2);
+  });
+
+  it("answers a page of 1,000 rows of run() in one trip, while a cursor takes its rows in batches", async () => {
+    const page = tasks().slice(0, PAGE);
+
+    const runTrips = await furtherTrips(async () => {
+      expect(await page.run()).to.have.lengthOf(PAGE);
+    });
+    const cursorTrips = await furtherTrips(async () => {
+      let read = 0;
+      for await (const _ of page.cursor()) {
+        read += 1;
+      }
+      expect(read).to.equal(PAGE);
+    });
+
+    expect(runTrips).to.equal(0);
+    expect(cursorTrips).to.equal(1);
   });
 });
