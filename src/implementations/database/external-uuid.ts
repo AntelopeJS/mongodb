@@ -1,5 +1,6 @@
 import { type Collection, MongoServerError } from "mongodb";
 
+import { TimeLimit } from "./external-probe";
 import type { BsonValue } from "./external-read";
 
 const FAILED_TO_PARSE_CODE = 9;
@@ -18,7 +19,10 @@ export async function ProbeUuidConversion(
 ): Promise<void> {
   try {
     await collection
-      .aggregate([{ $limit: 1 }, { $project: { _id: ToText("$_id") } }])
+      .aggregate(
+        [{ $limit: 1 }, { $project: { _id: ToText("$_id") } }],
+        TimeLimit(),
+      )
       .toArray();
     isConverted = true;
   } catch (error) {
