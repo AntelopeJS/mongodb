@@ -1,6 +1,7 @@
 import type { Collection, Document } from "mongodb";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
+import { RECORDS_BEFORE } from "./change-images";
 import { INSTANCE_FIELD, normalizeInstanceId } from "./utils";
 
 export type InstanceContext =
@@ -29,7 +30,7 @@ function ChangeOfInstance(instanceId: string | null): Document {
     $eq: [`${image}.${INSTANCE_FIELD}`, { $literal: instanceId }],
   });
   const hasAfter = { $eq: [{ $type: "$fullDocument" }, "object"] };
-  const hasBefore = { $ne: ["$fullDocumentBeforeChange", "$documentKey"] };
+  const hasBefore = `$${RECORDS_BEFORE}`;
   return {
     $and: [
       { $or: [hasAfter, hasBefore] },
@@ -54,9 +55,9 @@ export function buildInitialPipeline(
 }
 
 /**
- * Refuses a scoped change feed on a collection that records no pre-images. Its filter proves which
- * instance an update or a delete belongs to from the document before it, so without them the feed
- * would silently miss every update and delete. The module creates its collections with pre-images;
+ * Refuses a change feed of one instance, or of filtered rows, on a collection that records no
+ * pre-images. The document before a delete, or before an update that takes a row out, tells whether
+ * the feed holds that row, so without it the feed would silently miss them. The module creates its collections with pre-images;
  * one created outside it, or with them turned off, needs a `collMod`, which the module does not run
  * on an existing collection because a `readWrite` account may not.
  */
@@ -70,7 +71,7 @@ export async function RequirePreImages(collection: Collection): Promise<void> {
     .toArray();
   if (recording.length === 0) {
     throw new Error(
-      `changes() of one instance needs change stream pre-images, which collection ${name} does not record, so the feed would miss its updates and deletes: enable them with db.runCommand({ collMod: "${name}", changeStreamPreAndPostImages: { enabled: true } })`,
+      `changes() of one instance, or of filtered rows, needs change stream pre-images, which collection ${name} does not record, so the feed would miss updates and deletes: enable them with db.runCommand({ collMod: "${name}", changeStreamPreAndPostImages: { enabled: true } })`,
     );
   }
 }

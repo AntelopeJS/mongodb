@@ -24,38 +24,17 @@ import { RequirePreImages } from "./instance-scope";
 import type { BsonDocument, BsonValue } from "./external-read";
 import { type DecodingContext, PRIMARY_KEY } from "./utils";
 import { DecodeFunction, DecodeValue } from "./expression";
+import {
+  CHANGE_EVENTS,
+  DOCUMENT_AFTER,
+  DOCUMENT_BEFORE,
+  DOCUMENT_KEY,
+  EitherImage,
+  RECORDS_BEFORE,
+} from "./change-images";
 
 /** MongoDB reads no row for the empty `$in`, and every row for the false `$expr` alone. */
 export const NO_ROWS_FILTER = { [PRIMARY_KEY]: { $in: [] }, $expr: false };
-
-const DOCUMENT_AFTER = "fullDocument";
-const DOCUMENT_BEFORE = "fullDocumentBeforeChange";
-
-/** The events with a document after the change. MongoDB looks up the one of an update, and answers `null` once the row is gone. */
-const HAS_DOCUMENT_AFTER = {
-  $or: [
-    { operationType: { $in: ["insert", "replace"] } },
-    { [DOCUMENT_AFTER]: { $ne: null } },
-  ],
-};
-const HAS_DOCUMENT_BEFORE = {
-  operationType: { $in: ["update", "replace", "delete"] },
-};
-
-/**
- * The `$match` of the change events whose document passes a filter after the change or before it, so
- * a feed also delivers the delete of a selected row and the change that takes it out.
- */
-function EitherImage(after: Document, before: Document): Document {
-  return {
-    $match: {
-      $or: [
-        { $and: [HAS_DOCUMENT_AFTER, after] },
-        { $and: [HAS_DOCUMENT_BEFORE, before] },
-      ],
-    },
-  };
-}
 
 /** What a pipeline reads: its table and collection, the stages it starts from, and the context it decodes in. */
 export interface PipelineSource {
@@ -114,7 +93,7 @@ export class PipelineCore {
   public readonly tableName: string;
   public readonly collection: string;
   public readonly isChangeStream: boolean;
-  private readonly needsPreImages: boolean;
+  private needsPreImages: boolean;
   public readonly context: DecodingContext;
   public resultType = "stream";
 
@@ -163,21 +142,7 @@ export class PipelineCore {
     this.initialFilter = source.initialFilter;
     this.pipeline = [...source.initialFilter];
     if (source.isChangeStream) {
-      this.pipeline.unshift(
-        {
-          $changeStream: {
-            fullDocument: "updateLookup",
-            fullDocumentBeforeChange: "whenAvailable",
-          },
-        },
-        {
-          $addFields: {
-            fullDocumentBeforeChange: {
-              $ifNull: ["$fullDocumentBeforeChange", "$documentKey"],
-            },
-          },
-        },
-      );
+      this.pipeline.unshift(...CHANGE_EVENTS);
     }
   }
 
@@ -288,7 +253,7 @@ export class PipelineCore {
 
   /**
    * The cursor's next row, or `null` past the last one or when closed before its first row arrived.
-   * The first read of a feed of one instance rejects when its collection records no pre-images.
+   * The first read of a feed that filters its rows rejects when its collection records no pre-images.
    */
   protected async nextRow(): Promise<Document | null> {
     if (this.cursor) {
@@ -366,14 +331,29 @@ export class PipelineCore {
     return index;
   }
 
-  /** Pushes the `$match` of the filter `filterOn` builds, given how to name a field of the row. */
+  /**
+   * Pushes the `$match` of the filter `filterOn` builds, given how to name a field of the row. Every
+   * change event holds the `_id` of its row, so a filter on it alone needs no pre-image.
+   */
   protected matchRows(filterOn: (path: (field: string) => string) => Document) {
+    const fields = new Set<string>();
+    const rowFilter = filterOn((field) => {
+      fields.add(field);
+      return field;
+    });
     const under = (image: string) => filterOn((field) => `${image}.${field}`);
-    this.pipeline.push(
-      this.isChangeStream
-        ? EitherImage(under(DOCUMENT_AFTER), under(DOCUMENT_BEFORE))
-        : { $match: filterOn((field) => field) },
-    );
+    if (!this.isChangeStream) {
+      this.pipeline.push({ $match: rowFilter });
+    } else if (fields.size === 1 && fields.has(PRIMARY_KEY)) {
+      this.pipeline.push({ $match: under(DOCUMENT_KEY) });
+    } else {
+      this.matchEitherImage(under(DOCUMENT_AFTER), under(DOCUMENT_BEFORE));
+    }
+  }
+
+  private matchEitherImage(after: Document, before: Document) {
+    this.needsPreImages = true;
+    this.pipeline.push(EitherImage(after, before));
   }
 
   protected stage_changes() {
@@ -388,7 +368,7 @@ export class PipelineCore {
           DecodeFunction(stage.args[0], this.context, [`$${image}`]),
         ),
       );
-      this.pipeline.push(EitherImage({ $expr: after }, { $expr: before }));
+      this.matchEitherImage({ $expr: after }, { $expr: before });
       return this;
     }
     const filterResult = await DecodeFunction(stage.args[0], this.context, [
@@ -410,6 +390,7 @@ export class PipelineCore {
         $project: {
           _id: 1,
           operationType: 1,
+          [RECORDS_BEFORE]: 1,
           fullDocument: pluckObject,
           fullDocumentBeforeChange: pluckObject,
         },

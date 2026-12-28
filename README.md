@@ -70,7 +70,7 @@ export default defineConfig({
 
 An external instance requires a non-empty `url` and `database`. It reads and writes the documents of the client's own collections and never changes their structure. See [External mode](docs/external-mode.md).
 
-Change feeds use MongoDB change streams, which need a replica set. A single-node replica set is enough in development. A feed of one instance also needs its collection to record change stream pre-images: the module creates its collections with them, and refuses `changes()` of one instance on a collection that has none, naming the `collMod` that enables them.
+Change feeds use MongoDB change streams, which need a replica set. A single-node replica set is enough in development. A feed of one instance, or of the rows a filter keeps, also needs its collection to record change stream pre-images: the module creates its collections with them, and refuses such a `changes()` on a collection that has none, naming the `collMod` that enables them. A `CROSS_INSTANCE` feed of a whole table, or of rows named by `_id`, still runs there, and its events have no `oldValue`.
 
 ## Quick start
 
