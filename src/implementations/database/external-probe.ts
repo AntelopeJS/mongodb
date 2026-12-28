@@ -10,7 +10,7 @@ import {
 
 import { GetOptions } from "../../config";
 import type { CollectionKind } from "./external-descriptor";
-import { isDocument, isObjectInstance, isString } from "./utils";
+import { isDocument, isString } from "./utils";
 
 export const UUID_SUBTYPE = 4;
 
@@ -31,6 +31,7 @@ export interface ValidatorSchema {
 export interface IdEnd {
   type: string;
   subtype?: number;
+  /** The subfield names of an object, at any depth. */
   keys?: string[];
 }
 
@@ -71,7 +72,9 @@ const SAMPLE_SIZE = 1000;
 const UNAUTHORIZED_CODE = 13;
 const ASCENDING = 1;
 const DESCENDING = -1;
-const ID_INDEX = "_id_";
+
+/** The index on `_id` by its key: the one of a clustered collection may have any name. */
+const ID_INDEX = { _id: ASCENDING };
 
 const SAMPLE_TYPES: Document[] = [
   { $project: { pairs: { $objectToArray: "$$ROOT" } } },
@@ -107,10 +110,24 @@ function SubtypeOf(value: IdValue): number | undefined {
   return value instanceof Binary ? value.sub_type : undefined;
 }
 
+function isSubdocument(value: IdValue): value is Record<string, IdValue> {
+  return isDocument(value) && Object.getPrototypeOf(value) === Object.prototype;
+}
+
+function SubfieldNames(value: IdValue): string[] {
+  if (Array.isArray(value)) {
+    return value.flatMap((element: IdValue) => SubfieldNames(element));
+  }
+  return isSubdocument(value)
+    ? Object.entries(value).flatMap(([name, inner]) => [
+        name,
+        ...SubfieldNames(inner),
+      ])
+    : [];
+}
+
 function KeysOf(end: EndDocument): string[] | undefined {
-  return end.type === "object" && isObjectInstance(end.value)
-    ? Object.keys(end.value)
-    : undefined;
+  return end.type === "object" ? SubfieldNames(end.value) : undefined;
 }
 
 async function ReadEnd(
