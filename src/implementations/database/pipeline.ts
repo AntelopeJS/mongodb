@@ -367,7 +367,11 @@ export class AggregationPipeline extends PipelineCore {
         $lookup: {
           from: rightStream.collection,
           let: { [tmp]: root },
-          pipeline: [...rightStream.pipeline, { $match: { $expr: joins } }],
+          pipeline: [
+            ...this.narrowJoined(rightStream, joins, `$$${tmp}`),
+            ...rightStream.pipeline,
+            { $match: { $expr: joins } },
+          ],
           as: tmp,
         },
       },
@@ -393,6 +397,15 @@ export class AggregationPipeline extends PipelineCore {
     this.setRoot(await DecodeFunction(mapper, this.context, [root, `$${tmp}`]));
     this.flushPendingUnset();
     return this;
+  }
+
+  /** The stages ahead of those of `_right` that leave out documents `_joins` drops for the row bound to `_left`. */
+  protected narrowJoined(
+    _right: AggregationPipeline,
+    _joins: DecodedOperand,
+    _left: string,
+  ): Document[] {
+    return [];
   }
 
   protected async stage_lookup(stage: QueryStage<"lookup">) {

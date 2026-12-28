@@ -45,6 +45,8 @@ export interface SampledType {
 export interface CollectionFacts {
   name: string;
   kind: CollectionKind;
+  /** Whether the collection compares text by a collation of its own. */
+  collated: boolean;
   validator?: ValidatorSchema;
   /** The key patterns of the collection's indexes, as field lists. */
   indexes: string[][];
@@ -270,6 +272,7 @@ async function ReadFacts(
   return {
     name: info.name,
     kind,
+    collated: isDocument(info.options?.collation),
     validator: ValidatorOf(info),
     indexes: indexes.map((index) => Object.keys(index.key)),
     sortKeys: indexes.map(SortKey),
