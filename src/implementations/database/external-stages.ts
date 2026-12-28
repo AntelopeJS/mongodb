@@ -13,7 +13,9 @@ import {
 } from "./utils";
 import type { ExternalCollection } from "./external-descriptor";
 import { DecodeFunction, DecodeValue, IsConstantValue } from "./expression";
+import { StoredBounds } from "./external-bounds";
 import {
+  type BsonValue,
   NativeFilter,
   NormalizingStages,
   ComparesNatively,
@@ -160,23 +162,39 @@ export class ExternalStages {
       return true;
     }
     if (!ComparesNatively(this.collection, field)) {
+      const [low, high] = stage.args;
+      if (IsConstantValue(low) && IsConstantValue(high)) {
+        const stored = `$$ROOT.${field}`;
+        this.narrow({
+          $and: [
+            { $gte: [stored, { $literal: low }] },
+            { $lt: [stored, { $literal: high }] },
+          ],
+        });
+      }
       this.normalize();
     }
     return false;
   }
 
-  private async nativeFilter(
+  /** Reads fewer documents ahead of a filter that is checked on the normalized rows. */
+  private narrow(filter: BsonValue) {
+    const bounds = this.isRaw && StoredBounds(this.collection, filter);
+    if (bounds) {
+      this.pipeline.push({ $match: { $expr: bounds } });
+    }
+  }
+
+  /** The filter as an expression on the row, undefined when it reads a subquery. */
+  private async compiledFilter(
     predicate: QueryStage<"func">,
-  ): Promise<Document | undefined> {
+  ): Promise<BsonValue> {
     const subquery = this.context.subquery;
     this.context.subquery = () => {
       throw NOT_NATIVE;
     };
     try {
-      const compiled = await DecodeFunction(predicate, this.context, [
-        "$$ROOT",
-      ]);
-      return NativeFilter(this.collection, compiled);
+      return await DecodeFunction(predicate, this.context, ["$$ROOT"]);
     } catch (error) {
       if (error === NOT_NATIVE) {
         return undefined;
@@ -187,14 +205,16 @@ export class ExternalStages {
     }
   }
 
-  /** Pushes a filter's native match and answers true, or normalizes and answers false. */
+  /** Pushes a filter's native match and answers true, or narrows the documents, normalizes and answers false. */
   public async filter(predicate: QueryStage<"func">): Promise<boolean> {
     if (this.isRaw) {
-      const native = await this.nativeFilter(predicate);
+      const compiled = await this.compiledFilter(predicate);
+      const native = NativeFilter(this.collection, compiled);
       if (native) {
         this.pipeline.push({ $match: native });
         return true;
       }
+      this.narrow(compiled);
     }
     this.normalize();
     return false;

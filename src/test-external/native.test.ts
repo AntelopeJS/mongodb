@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import type { Document } from "mongodb";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { type ErpTables, Native, NativeCount, RegisterErp } from "./erp";
@@ -40,11 +41,11 @@ function Orders() {
   return erp.instance().table("orders");
 }
 
-async function LastPlanOver(
+/** What the profiler of MongoDB says of the last aggregation over `collection` of the shape `command`. */
+async function LastReadOver(
   collection: string,
-  stage: "$match" | "$sort",
-  field: string,
-): Promise<string> {
+  command: Document = {},
+): Promise<Document> {
   const admin = await AdminClient();
   try {
     const [entry] = await admin
@@ -53,15 +54,26 @@ async function LastPlanOver(
       .find({
         user: `${WRITER_USER}@${CLIENT_DATABASE}`,
         "command.aggregate": collection,
-        [`command.pipeline.0.${stage}.${field}`]: { $exists: true },
+        ...command,
       })
       .sort({ ts: -1 })
       .limit(1)
       .toArray();
-    return String(entry?.planSummary);
+    return entry ?? {};
   } finally {
     await admin.close();
   }
+}
+
+async function LastPlanOver(
+  collection: string,
+  stage: "$match" | "$sort",
+  field: string,
+): Promise<string> {
+  const entry = await LastReadOver(collection, {
+    [`command.pipeline.0.${stage}.${field}`]: { $exists: true },
+  });
+  return String(entry.planSummary);
 }
 
 describe("comparisons an external collection's indexes serve", () => {
@@ -110,6 +122,45 @@ describe("comparisons an external collection's indexes serve", () => {
         customerId: { $in: [customer, customer.toHexString()] },
       }),
     );
+  });
+
+  it("reads through its index only the documents of a range, not the whole collection", async () => {
+    const customers = erp.instance().table("customers");
+    const rows = await customers
+      .filter((row) =>
+        row.key("email").ge("user199").and(row.key("email").lt("user1995")),
+      )
+      .run();
+    const read = await LastReadOver("customers");
+
+    expect(rows).to.have.length(
+      await NativeCount("customers", {
+        email: { $gte: "user199", $lt: "user1995" },
+      }),
+    );
+    expect(rows).to.not.have.length(0);
+    expect(read.docsExamined).to.be.at.most(rows.length + 1);
+  });
+
+  it("reads the other side of a join on _id by its key, once for each row", async () => {
+    const rows = await Orders()
+      .orderBy("_id")
+      .slice(0, 5)
+      .join(
+        erp.instance().table("customers"),
+        (order, other) => order.key("customerId").eq(other.key("_id")),
+        (order, other) => ({
+          order: order.key("_id"),
+          name: other.key("name"),
+        }),
+      )
+      .run();
+    const read = await LastReadOver("orders");
+
+    expect(rows.map((row) => row.name)).to.deep.equal(
+      [0, 7, 14, 21, 28].map((index) => `Customer ${index}`),
+    );
+    expect(read.docsExamined).to.be.at.most(2 * rows.length);
   });
 
   it("sums a Decimal128 total exactly and converts the sum once", async () => {

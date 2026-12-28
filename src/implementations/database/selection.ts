@@ -18,6 +18,7 @@ import {
   JoinKey,
   RenderOutput,
 } from "./external-read";
+import { JoinedById } from "./external-bounds";
 import { ExternalTarget } from "./external-selection";
 import { ExternalStages, MatchExternalRows } from "./external-stages";
 import { RunExternalWrite } from "./external-writes";
@@ -457,6 +458,17 @@ export class SelectionQuery extends AggregationPipeline {
       foreignField,
       as,
     });
+  }
+
+  protected override narrowJoined(
+    right: AggregationPipeline,
+    joins: DecodedOperand,
+    left: string,
+  ): Document[] {
+    const isCollated = this.external?.collection.collated;
+    return right instanceof SelectionQuery && right.external && !isCollated
+      ? JoinedById(right.external.collection, right.pipeline, joins, left)
+      : [];
   }
 
   protected async stage_insert(stage: QueryStage<"insert">) {

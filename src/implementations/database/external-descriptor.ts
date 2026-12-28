@@ -63,6 +63,8 @@ export type CollectionKind = "collection" | "view" | "timeseries";
 export interface ExternalCollection {
   collection: string;
   kind: CollectionKind;
+  /** Whether the collection compares text by a collation of its own, where two texts may be equal. */
+  collated: boolean;
   key?: KeyClass;
   fields: Record<string, FieldDescriptor>;
   /** The fields each index can sort the whole collection on, in one direction. */
@@ -436,6 +438,7 @@ export function DescribeCollection(
     collection: {
       collection: facts.name,
       kind: facts.kind,
+      collated: facts.collated,
       key: keyFinding.key,
       fields,
       sortKeys: facts.sortKeys,

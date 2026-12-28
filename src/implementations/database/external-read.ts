@@ -291,7 +291,8 @@ export function NormalizingStages(collection: ExternalCollection): Document[] {
   return [{ $project: projection }];
 }
 
-function Constant(value: BsonValue): BsonValue {
+/** The value a compiled constant stands for. */
+export function Constant(value: BsonValue): BsonValue {
   return isObjectInstance(value) && "$literal" in value
     ? value.$literal
     : value;
@@ -315,7 +316,7 @@ function FieldOf(value: BsonValue): string | undefined {
   return text === undefined ? undefined : ROOT_FIELD.exec(text)?.[1];
 }
 
-function IsCompiledExpression(value: BsonValue): boolean {
+export function IsCompiledExpression(value: BsonValue): boolean {
   const text = ConstantKind(value) === "string" ? KeyText(value) : undefined;
   if (text !== undefined) {
     return text.startsWith("$");
@@ -396,29 +397,56 @@ const COMPARISONS = new Map<string, (candidates: BsonValue[]) => Document>([
   ["$ne", (candidates) => ({ $nin: candidates })],
 ]);
 
+/** A compiled comparison read with the field on its left. */
+export interface FieldComparison {
+  operator: string;
+  field: string;
+  operand: BsonValue;
+}
+
+const SWAPPED = new Map([
+  ["$eq", "$eq"],
+  ["$ne", "$ne"],
+  ["$gt", "$lt"],
+  ["$gte", "$lte"],
+  ["$lt", "$gt"],
+  ["$lte", "$gte"],
+]);
+
+/** The comparison a compiled expression makes between a field of the row and another operand, if it is one. */
+export function ComparisonOf(
+  expression: BsonValue,
+): FieldComparison | undefined {
+  const [entry, ...others] = IsPlainDocument(expression)
+    ? Object.entries(expression)
+    : [];
+  const [operator, operands] = entry ?? [""];
+  const swapped = SWAPPED.get(operator);
+  if (!swapped || others.length > 0 || !Array.isArray(operands)) {
+    return undefined;
+  }
+  const [left, right] = operands;
+  const field = FieldOf(left);
+  if (field) {
+    return { operator, field, operand: right };
+  }
+  const swappedField = FieldOf(right);
+  return swappedField
+    ? { operator: swapped, field: swappedField, operand: left }
+    : undefined;
+}
+
 function NativeComparison(
   collection: ExternalCollection,
   expression: BsonDocument,
 ): Document | undefined {
-  const entries = Object.entries(expression);
-  const [first] = entries;
-  const compare = first && COMPARISONS.get(first[0]);
-  const operands = first?.[1];
-  if (
-    !compare ||
-    entries.length > 1 ||
-    !Array.isArray(operands) ||
-    operands.length !== 2
-  ) {
+  const comparison = ComparisonOf(expression);
+  const compare = comparison && COMPARISONS.get(comparison.operator);
+  if (!compare || IsCompiledExpression(comparison.operand)) {
     return undefined;
   }
-  const [left, right] = operands;
-  const field = FieldOf(left) ?? FieldOf(right);
-  const constant = FieldOf(left) ? right : left;
-  if (!field || IsCompiledExpression(constant)) {
-    return undefined;
-  }
-  const candidates = Candidates(collection, field, Constant(constant));
+  const { field, operand } = comparison;
+  const candidates = Candidates(collection, field, Constant(operand));
   return candidates ? { [field]: compare(candidates) } : undefined;
 }
 
@@ -510,7 +538,9 @@ function isPlainRecord(value: unknown): value is Document {
   );
 }
 
-function IsPlainDocument<Value>(value: Value): value is Value & BsonDocument {
+export function IsPlainDocument<Value>(
+  value: Value,
+): value is Value & BsonDocument {
   return (
     value instanceof Object && Object.getPrototypeOf(value) === Object.prototype
   );
