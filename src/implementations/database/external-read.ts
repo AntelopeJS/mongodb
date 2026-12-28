@@ -487,14 +487,17 @@ function RenderBinary(value: Binary): string | null {
 
 /**
  * Renders what the pipeline could not: UUIDs as canonical text, other binary data as null, and an
- * object `_id` as canonical Extended JSON.
+ * object `_id` as canonical Extended JSON when a collection the query reads has object keys.
  */
-export function RenderOutput(value: BsonValue): BsonValue {
+export function RenderOutput(
+  value: BsonValue,
+  hasObjectKeys: boolean,
+): BsonValue {
   if (value instanceof Binary) {
     return RenderBinary(value);
   }
   if (Array.isArray(value)) {
-    return value.map(RenderOutput);
+    return value.map((entry) => RenderOutput(entry, hasObjectKeys));
   }
   if (!IsPlainDocument(value)) {
     return value;
@@ -502,9 +505,9 @@ export function RenderOutput(value: BsonValue): BsonValue {
   const rendered: BsonDocument = {};
   for (const [key, entry] of Object.entries(value)) {
     rendered[key] =
-      key === ID_FIELD && IsPlainDocument(entry)
+      hasObjectKeys && key === ID_FIELD && IsPlainDocument(entry)
         ? BSON.EJSON.stringify(entry, CANONICAL)
-        : RenderOutput(entry);
+        : RenderOutput(entry, hasObjectKeys);
   }
   return rendered;
 }

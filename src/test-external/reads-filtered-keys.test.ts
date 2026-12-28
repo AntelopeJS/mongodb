@@ -2,6 +2,7 @@ import { expect } from "chai";
 import type { Document, MongoClient } from "mongodb";
 import { Schema } from "@antelopejs/interface-database/schema";
 
+import { RegisterErp } from "./erp";
 import { AdminClient, CLIENT_DATABASE, CustomerId, OrderId } from "./fixture";
 
 const CLUSTERED = "clustered_notes";
@@ -166,6 +167,24 @@ describe("the documents an external collection stores", () => {
     );
     const rows = await schema.instance().table(NESTED_KEYS).run();
     expect(rows).to.deep.equal([{ text: "first" }]);
+  });
+
+  it("answers the object key of a row that a map reads from another collection as text", async () => {
+    const tables = await RegisterErp();
+    const [line] = await tables
+      .instance()
+      .table("products")
+      .getAll(["SKU-00001"], "_id")
+      .map((product) =>
+        tables
+          .instance()
+          .table("order_lines")
+          .filter((row) => row.key("sku").eq(product.key("_id")))
+          .nth(0),
+      )
+      .run();
+    const key = `{"order":{"$oid":"${OrderId(1).toHexString()}"},"line":{"$numberInt":"1"}}`;
+    expect(line).to.deep.include({ _id: key });
   });
 
   it("answers the _id inside an object field as the object it is", async () => {

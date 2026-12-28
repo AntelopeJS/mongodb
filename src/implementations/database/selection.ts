@@ -274,7 +274,9 @@ export class SelectionQuery extends AggregationPipeline {
 
   protected override rowValue(row: BsonDocument): BsonValue {
     const value = super.rowValue(row);
-    return this.external ? RenderOutput(value) : value;
+    return this.external
+      ? RenderOutput(value, this.context.reads.hasObjectKeys)
+      : value;
   }
 
   public override async addStages(stages: QueryStage[]) {
@@ -410,10 +412,15 @@ export class SelectionQuery extends AggregationPipeline {
   }
 
   protected override stage_orderBy(stage: QueryStage<"orderBy">) {
-    this.external?.orderBy(
-      ResolveIndex(this.schemaId, this.tableName, stage.options.index).fields,
-    );
-    return super.stage_orderBy(stage);
+    const push = () => super.stage_orderBy(stage);
+    if (this.external) {
+      const { schemaId, tableName } = this;
+      const { fields } = ResolveIndex(schemaId, tableName, stage.options.index);
+      this.external.orderBy(fields, push);
+    } else {
+      push();
+    }
+    return this;
   }
 
   protected override rowCount(): Document {

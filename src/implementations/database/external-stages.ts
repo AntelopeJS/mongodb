@@ -5,7 +5,12 @@ import type {
   QueryStage,
 } from "@antelopejs/interface-database/common";
 
-import { type DecodingContext, HasValue, Temporary } from "./utils";
+import {
+  type DecodingContext,
+  HasValue,
+  PRIMARY_KEY,
+  Temporary,
+} from "./utils";
 import type { ExternalCollection } from "./external-descriptor";
 import { DecodeFunction, DecodeValue, IsConstantValue } from "./expression";
 import {
@@ -13,6 +18,7 @@ import {
   NormalizingStages,
   ComparesNatively,
   SortsNatively,
+  KeyExpression,
 } from "./external-read";
 import {
   KeyGetMatch,
@@ -47,7 +53,9 @@ export class ExternalStages {
     public readonly collection: ExternalCollection,
     private readonly pipeline: Document[],
     private readonly context: DecodingContext,
-  ) {}
+  ) {
+    context.reads.hasObjectKeys ||= collection.key === "object";
+  }
 
   public get isRaw(): boolean {
     return !this.isNormalized;
@@ -58,6 +66,34 @@ export class ExternalStages {
       this.isNormalized = true;
       this.pipeline.push(...NormalizingStages(this.collection));
     }
+  }
+
+  /**
+   * Has `push` add stages that compare or sort the `_id` as the collection stores it. A normalized
+   * row holds the text of its `_id`, which is converted back ahead of them and restored behind.
+   */
+  public onStoredKey(push: () => void) {
+    const { key } = this.collection;
+    if (this.isRaw || !key) {
+      push();
+      return;
+    }
+    const rendered = Temporary("rendered");
+    this.pipeline.push({
+      $set: {
+        [rendered]: `$${PRIMARY_KEY}`,
+        [PRIMARY_KEY]: KeyExpression(key, `$${PRIMARY_KEY}`),
+      },
+    });
+    push();
+    this.pipeline.push(
+      { $set: { [PRIMARY_KEY]: `$${rendered}` } },
+      { $unset: rendered },
+    );
+  }
+
+  private matchKey(match: Document) {
+    this.onStoredKey(() => this.pipeline.push({ $match: match }));
   }
 
   /** The values an update writes; an update computed from the row is refused. */
@@ -90,9 +126,7 @@ export class ExternalStages {
     const decoded = IsConstantValue(key)
       ? undefined
       : await DecodeValue(key, this.context);
-    this.pipeline.push({
-      $match: KeyGetMatch(this.collection, key, decoded),
-    });
+    this.matchKey(KeyGetMatch(this.collection, key, decoded));
   }
 
   /** Pushes `getAll`'s native match and answers true, or normalizes and answers false. */
@@ -105,7 +139,11 @@ export class ExternalStages {
       this.normalize();
       return false;
     }
-    this.pipeline.push({ $match: native });
+    if (fields[0] === PRIMARY_KEY) {
+      this.matchKey(native);
+    } else {
+      this.pipeline.push({ $match: native });
+    }
     return true;
   }
 
@@ -118,7 +156,7 @@ export class ExternalStages {
       stage.args[1],
     );
     if (range) {
-      this.pipeline.push({ $match: range });
+      this.matchKey(range);
       return true;
     }
     if (!ComparesNatively(this.collection, field)) {
@@ -162,9 +200,15 @@ export class ExternalStages {
     return false;
   }
 
-  public orderBy(fields: string[]) {
+  /** Has `push` sort the rows on `fields`: number keys, whose texts sort otherwise, as numbers. */
+  public orderBy(fields: string[], push: () => void) {
     if (!SortsNatively(this.collection, fields)) {
       this.normalize();
+    }
+    if (this.collection.key === "number") {
+      this.onStoredKey(push);
+    } else {
+      push();
     }
   }
 
