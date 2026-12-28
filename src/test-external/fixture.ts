@@ -41,7 +41,9 @@ const EVENT_BATCH = 10_000;
 const EVENT_KINDS = ["view", "click", "buy", "share"];
 
 const WRITER_ROLE = "erp_customers_orders_writer";
-const WRITABLE_COLLECTIONS = ["customers", "orders"];
+
+/** `parcels` and `vouchers` exist only while the suite that writes them runs. */
+const WRITABLE_COLLECTIONS = ["customers", "orders", "parcels", "vouchers"];
 const WRITE_ACTIONS = ["insert", "update", "remove"];
 const SEGMENTS = ["retail", "wholesale", "partner", "internal"];
 const STATUSES = ["draft", "paid", "shipped", "cancelled"];

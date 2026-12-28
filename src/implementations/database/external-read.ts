@@ -59,7 +59,8 @@ const ID_FIELD = "_id";
 const OBJECT_ID_TEXT = /^[0-9a-f]{24}$/i;
 const UUID_TEXT =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const NUMBER_TEXT = /^-?(0|[1-9]\d*)(\.\d+)?$/;
+const NUMBER_TEXT = /^-?(0|[1-9]\d*)(\.\d+)?(e[+-]?\d+)?$/i;
+const SPECIAL_NUMBER_TEXT = /^(NaN|-?Infinity)$/;
 const INTEGER_TEXT = /^-?(0|[1-9]\d*)$/;
 const ROOT_FIELD = /^\$\$ROOT\.([^.$][^.]*)$/;
 const UUID_SUBTYPE = 4;
@@ -154,9 +155,35 @@ export function KeyValues(key: KeyClass, keys: BsonValue[]): KeyValue[] {
     .filter((value): value is KeyValue => value !== undefined);
 }
 
+/**
+ * The Decimal128 a number key's text spells, unless an integer spells it exactly: MongoDB compares a
+ * double with a Decimal128 by their exact values, so 11.1 alone misses a stored 11.10.
+ */
+function DecimalKey(text: string): Decimal128[] {
+  const isInteger = INTEGER_TEXT.test(text) && ExactLong(text) !== undefined;
+  const isNumber = NUMBER_TEXT.test(text) || SPECIAL_NUMBER_TEXT.test(text);
+  if (isInteger || !isNumber) {
+    return [];
+  }
+  try {
+    return [Decimal128.fromString(text)];
+  } catch {
+    return [];
+  }
+}
+
+/** Every stored `_id` that reads as one of the rendered keys. */
+function StoredKeys(key: KeyClass, keys: BsonValue[]): BsonValue[] {
+  const decimals =
+    key === "number"
+      ? keys.flatMap((value) => DecimalKey(KeyText(value) ?? ""))
+      : [];
+  return [...KeyValues(key, keys), ...decimals];
+}
+
 /** A `$match` on `_id` for constant rendered keys. */
 export function KeyMatch(key: KeyClass, keys: BsonValue[]): Document {
-  const values = KeyValues(key, keys);
+  const values = StoredKeys(key, keys);
   return values.length === 1
     ? { _id: { $eq: values[0] } }
     : { _id: { $in: values } };
@@ -353,7 +380,7 @@ function Candidates(
 ): BsonValue[] | undefined {
   if (field === ID_FIELD) {
     return collection.key && ConstantKind(constant) === "string"
-      ? KeyValues(collection.key, [constant])
+      ? StoredKeys(collection.key, [constant])
       : undefined;
   }
   const descriptor = ownEntry(collection.fields, field);

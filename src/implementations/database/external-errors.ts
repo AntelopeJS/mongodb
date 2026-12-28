@@ -59,7 +59,7 @@ const VALIDATION_CODE = 121;
 const UNAUTHORIZED_CODE = 13;
 const PRIMARY_INDEX = "_id_";
 const PRIMARY_KEY = "_id";
-const DUPLICATE_INDEX_PATTERN = / index: (.+?) dup key/;
+const DUPLICATE_INDEX_PATTERN = / index: (.+?)(?: collation: \{.+?\})? dup key/;
 
 /** What a refusal says, from the server error or, for a bulk write, its first write error. */
 interface ServerFailure {
@@ -114,9 +114,12 @@ function ValidatorFields(error: ServerFailure): string[] {
         fields.push(name);
       }
     }
-    const missing: unknown = rule.missingProperties;
-    const missingList: unknown[] = Array.isArray(missing) ? missing : [];
-    fields.push(...missingList.filter(isString));
+    const named: unknown[] = [
+      rule.missingProperties,
+      rule.additionalProperties,
+      rule.failingProperty,
+    ].flat();
+    fields.push(...named.filter(isString));
   }
   return fields;
 }
