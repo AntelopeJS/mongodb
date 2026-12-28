@@ -149,6 +149,17 @@ function equalities(filter: Document): Row {
   return row;
 }
 
+/** The document a plain insert sends, as a row. */
+function inserted(document: Document): Row {
+  const row: unknown = document;
+  return isRow(row) ? row : stop(`unsupported document: ${JSON.stringify(document)}`);
+}
+
+/** Whether `id` is one of the rows that only make a batch long: no actor races on it, so it takes no step. */
+function isFiller(id: string): boolean {
+  return id.startsWith("filler-");
+}
+
 /** Reads the `updateOne` and `replaceOne` upserts `UpsertAll` receives; any other operation stops the check. */
 function parse(operation: AnyBulkWriteOperation): Upsert {
   if ("updateOne" in operation && operation.updateOne.upsert) {
@@ -191,8 +202,9 @@ function duplicateKeyError(index: number, id: string): MongoBulkWriteError {
 /**
  * The collection a writer's `bulkWrite` reaches.
  *
- * An in-memory collection that answers the one driver call a conflict insert
- * makes, `bulkWrite` of ordered upserts, as mongod does when the filter is
+ * An in-memory collection that answers the two driver calls a conflict insert
+ * makes. `insertMany` inserts in order, one step for each row, and stops at the
+ * first `_id` a row holds. `bulkWrite` runs ordered upserts, as mongod does when the filter is
  * `{ _id, _instance }`: the server never retries a duplicate key there, since
  * the filter does not cover the key of the unique `_id_` index that refused
  * it. An upsert is two steps: it looks for a row that matches, then writes.
@@ -207,6 +219,27 @@ export class FakeCollection {
     this.store = store;
   }
 
+  /** Inserts the rows in order and stops at the first refused one, as an ordered insert does. */
+  async insertMany(documents: Document[]): Promise<void> {
+    const writer = actor.getStore() ?? "unknown writer";
+    const { store } = this;
+    for (const [index, document] of documents.entries()) {
+      const row = inserted(document);
+      const id = String(row._id);
+      if (isFiller(id)) {
+        continue;
+      }
+      const written = await store.step(() => {
+        const done = store.upsertInsert(writer, { filter: { _id: id }, make: () => ({ ...row }) });
+        store.trace.push(`${writer}: inserts ${id}${done ? "" : ", E11000 on _id_"}`);
+        return done;
+      });
+      if (!written) {
+        throw duplicateKeyError(index, id);
+      }
+    }
+  }
+
   /** Runs the upserts in order and stops at the first refused one, as an ordered bulk write does. */
   async bulkWrite(operations: AnyBulkWriteOperation[]): Promise<void> {
     const writer = actor.getStore() ?? "unknown writer";
@@ -214,6 +247,9 @@ export class FakeCollection {
     for (const [index, operation] of operations.entries()) {
       const upsert = parse(operation);
       const id = String(upsert.filter._id);
+      if (isFiller(id)) {
+        continue;
+      }
       const matched = await store.step(() => {
         const found = store.match(upsert.filter) !== undefined;
         store.trace.push(`${writer}: looks for ${id}, ${found ? "finds its row" : "finds none"}`);

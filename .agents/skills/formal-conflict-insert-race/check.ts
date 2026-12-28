@@ -6,7 +6,7 @@ import { RunQuery } from "../../../src/implementations/database/query";
 import type { QueryStage } from "../../../src/implementations/database/utils";
 import { exploreOrders, type Schedule } from "../formal-query-index-rebuild/explore";
 import { actor, FOREIGN, HeldId, OWN, Store } from "./fake-collection";
-import { describeError, type Outcome, RULES, type Run, type Scenario, scenarioArb } from "./rules";
+import { describeError, fillerIds, type Outcome, RULES, type Run, type Scenario, scenarioArb } from "./rules";
 import { connectFake, server } from "./server";
 
 const EXIT = { ok: 0, changed: 1, tool: 2 };
@@ -33,7 +33,9 @@ function insertStages(scenario: Scenario, writer: string, ids: string[]): QueryS
     {
       stage: "insert",
       options: { conflict: scenario.mode },
-      args: [ids.map((_id) => ({ _id, [writer]: true }))],
+      args: [
+        [...ids, ...(scenario.isLong ? fillerIds(writer) : [])].map((_id) => ({ _id, [writer]: true })),
+      ],
     },
   ];
 }
@@ -119,7 +121,7 @@ function describeRun(run: Run, problems: string[], picks: number[]): string {
   const { scenario } = run;
   return [
     `picks [${picks.join(",")}]`,
-    `${scenario.mode}; ${scenario.writers.map((ids, at) => `w${at + 1} inserts ${ids.join(",")}`).join("; ")}; rows held at the start: ${scenario.seeded.join(",") || "none"}`,
+    `${scenario.mode}${scenario.isLong ? ", long batches" : ""}; ${scenario.writers.map((ids, at) => `w${at + 1} inserts ${ids.join(",")}`).join("; ")}; rows held at the start: ${scenario.seeded.join(",") || "none"}`,
     ...run.store.trace,
     ...run.outcomes.map(
       (outcome) => `${outcome.writer}: ${outcome.state}${outcome.detail ? ` (${outcome.detail})` : ""}`,

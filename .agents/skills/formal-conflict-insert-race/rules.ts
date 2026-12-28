@@ -5,6 +5,13 @@ import { type Event, FOREIGN, OWN, type Store } from "./fake-collection";
 
 const IDS = ["a", "b", "c"] as const;
 const MAX_WRITER_OPERATIONS = 5;
+/** Enough rows for a conflict insert to try plain inserts first. */
+const FILLER_ROWS = 100;
+const FILLER = "filler";
+
+/** The rows of its own a writer's long batch ends with; no other actor touches them. */
+export const fillerIds = (writer: string): string[] =>
+  Array.from({ length: FILLER_ROWS }, (_, at) => `${FILLER}-${writer}-${at}`);
 
 /**
  * The work of one scenario; every actor runs at once. It races on one
@@ -14,6 +21,8 @@ const MAX_WRITER_OPERATIONS = 5;
  */
 export interface Scenario {
   mode: "update" | "replace";
+  /** Whether each batch goes on with filler rows, so it tries plain inserts first. */
+  isLong: boolean;
   /** The ids each writer inserts, in the order of its batch. */
   writers: string[][];
   /** The rows of the writers' instance a deleter removes, one step each. */
@@ -42,6 +51,7 @@ export const scenarioArb: fc.Arbitrary<Scenario> = fc
     deletes: fc.array(idArb, { maxLength: 2 }),
     foreign: fc.array(idArb, { maxLength: 1 }),
     seeded: fc.uniqueArray(idArb, { maxLength: 1 }),
+    isLong: fc.boolean(),
   });
 
 /** What a writer's `insert(..., { conflict })` left. */
