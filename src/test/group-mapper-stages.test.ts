@@ -327,6 +327,25 @@ function orderCases() {
       { currency: "USD", notes: [] },
     ]);
   });
+
+  it("one ordered field sorts on an array as a top-level orderBy does", async () => {
+    const top = await Invoices(FIRST)
+      .filter((row) => row.key("currency").eq("EUR"))
+      .orderBy("tags", "desc")
+      .map((row) => row.key("_id"))
+      .run();
+    const result = await Invoices(FIRST)
+      .group("currency", (rows, currency) => ({
+        currency,
+        ids: rows.orderBy("tags", "desc").map((row) => row.key("_id")),
+      }))
+      .run();
+    assert.deepEqual(top, ["eur-500", "eur-0-a", "eur-0-b"]);
+    assert.deepEqual(ByKey(result, "currency")[0], {
+      currency: "EUR",
+      ids: top,
+    });
+  });
 }
 
 function sizeCases() {
