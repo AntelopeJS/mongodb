@@ -9,6 +9,7 @@ import {
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
+import { GetOptions, SetOptions } from "../config";
 import { GetDatabase } from "../connection";
 import { Schemas } from "../implementations/database/schema";
 import { AdminClient, CLIENT_DATABASE, WRITER_USER } from "./fixture";
@@ -25,6 +26,7 @@ const FACT_COMMANDS = ["listIndexes", "aggregate"];
 const FACT_READS = 4;
 const READ_DELAY_MS = 200;
 const INTERNAL_ERROR = 8000;
+const STATEMENT_TIMEOUT_MS = 20_000;
 
 const FIXTURE_COLLECTIONS = [
   "customers",
@@ -276,6 +278,27 @@ describe("what the registration of an external schema sends", () => {
       client.off("commandStarted", started);
     }
     expect(filters).to.deep.equal([{ name: { $in: tables } }]);
+  });
+
+  it("sends statementTimeoutMs with every read of a collection", async () => {
+    const configured = { ...GetOptions() };
+    const { client } = await GetDatabase();
+    const limits: unknown[] = [];
+    const started = (event: CommandStartedEvent) => {
+      if (event.commandName === "aggregate") {
+        limits.push(event.command.maxTimeMS);
+      }
+    };
+    SetOptions({ ...configured, statementTimeoutMs: STATEMENT_TIMEOUT_MS });
+    client.on("commandStarted", started);
+    try {
+      const schema = Register({ big_customers: { fields: {}, indexes: {} } });
+      await schema.waitForIndexes().run();
+    } finally {
+      client.off("commandStarted", started);
+      SetOptions(configured);
+    }
+    expect(new Set(limits)).to.deep.equal(new Set([STATEMENT_TIMEOUT_MS]));
   });
 });
 

@@ -30,6 +30,8 @@ type RangeBound = QueryStage<"between">["args"][number];
 const ID_FIELD = "_id";
 const NOTHING: Document = { _id: { $in: [] } };
 const KEY_ELEMENT = "key";
+/** The type classes of an id that a string field reads as its text. */
+const ID_CLASSES = ["objectId", "uuid"] as const;
 
 /**
  * The stages that run on an external collection's raw documents when they come before every
@@ -155,7 +157,7 @@ export function NumericReduction(
 /**
  * The values a lookup's local value matches on the other side, as an array `$lookup` matches any
  * element of: the local value converted to the key type class for `_id`, else the value itself and,
- * when the other field holds ObjectIds, its ObjectId form. A local array matches each element.
+ * when the other field holds ObjectIds or UUIDs, its form as one. A local array matches each element.
  * A value that converts to nothing is dropped, since a null candidate would match every document
  * missing the field.
  */
@@ -165,13 +167,13 @@ export function LookupCandidates(
   local: string,
 ): Document {
   const key = otherKey === ID_FIELD ? other.key : undefined;
-  const holdsObjectIds =
-    ownEntry(other.fields, otherKey)?.nativeTypes.includes("objectId") ?? false;
+  const nativeTypes = ownEntry(other.fields, otherKey)?.nativeTypes ?? [];
+  const ids = ID_CLASSES.filter((type) => nativeTypes.includes(type));
   const convert = (value: string): BsonValue[] => {
     if (key) {
       return [KeyExpression(key, value)];
     }
-    return holdsObjectIds ? [value, KeyExpression("objectId", value)] : [value];
+    return [value, ...ids.map((type) => KeyExpression(type, value))];
   };
   const element = `$$${KEY_ELEMENT}`;
   const candidates = {
