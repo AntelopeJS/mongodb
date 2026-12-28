@@ -259,16 +259,16 @@ function IsUnauthorized(error: Error): boolean {
 }
 
 /**
- * Reads what registration needs of one collection, and writes nothing: its listing entry, its
- * index key patterns, the two ends of its `_id` index, and the native types of one `$sample` of
- * 1000 documents grouped by field.
+ * Reads what registration needs of one collection, and writes nothing: its index key patterns, the
+ * two ends of its `_id` index, and the native types of one `$sample` of 1000 documents grouped by
+ * field. `info` is its listing entry, absent when the database does not have the collection.
  */
 export async function ProbeCollection(
   db: Db,
   path: string,
   name: string,
+  info: CollectionInfo | undefined,
 ): Promise<CollectionFacts> {
-  const [info] = await db.listCollections<CollectionInfo>({ name }).toArray();
   if (!info) {
     throw MissingCollection(db, path, name);
   }

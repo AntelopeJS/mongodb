@@ -1,3 +1,4 @@
+import type { CollectionInfo } from "mongodb";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 import { Logging } from "@antelopejs/interface-core/logging";
 
@@ -22,9 +23,23 @@ export async function RegisterExternalSchema(
 ): Promise<Record<string, ExternalCollection>> {
   const db = await GetDatabase();
   const collections: Record<string, ExternalCollection> = {};
+  const names = Object.keys(schema);
+  if (names.length === 0) {
+    return collections;
+  }
+  signal.throwIfAborted();
+  const listing = await db
+    .listCollections<CollectionInfo>({ name: { $in: names } })
+    .toArray();
+  const entries = new Map(listing.map((info) => [info.name, info]));
   for (const [tableId, table] of Object.entries(schema)) {
     signal.throwIfAborted();
-    const facts = await ProbeCollection(db, `${schemaId}.${tableId}`, tableId);
+    const facts = await ProbeCollection(
+      db,
+      `${schemaId}.${tableId}`,
+      tableId,
+      entries.get(tableId),
+    );
     const described = DescribeCollection({ schemaId, tableId, table }, facts);
     described.warnings.forEach((warning) => Logging.Warn(warning));
     described.notices.forEach((notice) => Logging.Info(notice));
