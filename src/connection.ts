@@ -1,7 +1,6 @@
 import {
   type Collection,
   type Db,
-  type Document,
   type IndexDescription,
   MongoClient,
   type MongoClientOptions,
@@ -13,18 +12,23 @@ import {
   collectionName,
   INSTANCE_FIELD,
   instanceIndexName,
-  isDocument,
-  isString,
   PRIMARY_KEY,
   tieBreakIndexName,
 } from "./implementations/database/utils";
 import { IsExternal } from "./config";
+import {
+  type IndexInfo,
+  ListCollectionIndexes,
+  type ListedIndex,
+  ListIndexes,
+} from "./listed-indexes";
 import { WithSettlingConnections } from "./settling-connection";
 
 const BOOKKEEPING_INDEX = "schemaId_instanceId";
 const NAMESPACE_EXISTS_CODE = 48;
 const UNAUTHORIZED_CODE = 13;
 const INDEX_NOT_FOUND_CODE = 27;
+const INVALID_OPTIONS_CODE = 72;
 const INDEX_OPTIONS_CONFLICT_CODE = 85;
 const TABLE_CONCURRENCY = 8;
 const COLLECTION_OPTIONS = {
@@ -141,17 +145,6 @@ export const INSTANCE_INDEX: PhysicalIndex = {
   isUnique: false,
 };
 
-/** What the index sync reads of an index that exists. */
-interface IndexInfo {
-  key: Document;
-  name?: string;
-  unique?: unknown;
-}
-
-interface ListedIndex extends IndexInfo {
-  mayBeBuilding: boolean;
-}
-
 function isServerError(err: unknown, code: number): err is MongoServerError {
   return err instanceof MongoServerError && err.code === code;
 }
@@ -163,7 +156,8 @@ function isNamespaceExistsError(err: unknown): err is MongoServerError {
 /**
  * Creates the collection with pre-images. When another writer created it since the listing with
  * other options, turns them on with `collMod`, or keeps it as it is when the account may not run
- * `collMod`, as a `readWrite` one may not: `RequirePreImages` then refuses a scoped feed on it.
+ * `collMod`, as a `readWrite` one may not: `RequirePreImages` then refuses a scoped feed on it. A view
+ * refuses these options too, and the listing of its indexes then says that it is a view.
  */
 async function ensureCollection(
   db: Db,
@@ -180,7 +174,11 @@ async function ensureCollection(
     await db
       .command({ collMod: collectionId, ...COLLECTION_OPTIONS })
       .catch((refusal: unknown) => {
-        if (!isServerError(refusal, UNAUTHORIZED_CODE)) throw refusal;
+        if (
+          !isServerError(refusal, UNAUTHORIZED_CODE) &&
+          !isServerError(refusal, INVALID_OPTIONS_CODE)
+        )
+          throw refusal;
       });
   }
 }
@@ -267,41 +265,6 @@ async function createIndexIfAbsent(
   }
 }
 
-function isIndexInfo(value: unknown): value is IndexInfo {
-  return isDocument(value) && isDocument(value.key) && isString(value.name);
-}
-
-function isIndexBuild(value: unknown): value is { spec: IndexInfo } {
-  return isDocument(value) && isIndexInfo(value.spec);
-}
-
-/**
- * MongoDB lists an index from the start of its build. It tells such an index apart, in a `spec` beside
- * a `buildUUID`, only on request and only in a replica set. Otherwise every index may be building.
- */
-async function listIndexes(
-  db: Db,
-  collectionId: string,
-): Promise<ListedIndex[]> {
-  const reply = await db
-    .command({ listIndexes: collectionId, includeBuildUUIDs: true })
-    .catch(() => undefined);
-  const listed: unknown = reply?.cursor.firstBatch;
-  if (!Array.isArray(listed)) {
-    const indexes = await db.collection(collectionId).indexes();
-    return indexes.map((index) => ({ ...index, mayBeBuilding: true }));
-  }
-  const isStandalone = reply?.operationTime === undefined;
-  return [
-    ...listed
-      .filter(isIndexInfo)
-      .map((index) => ({ ...index, mayBeBuilding: isStandalone })),
-    ...listed
-      .filter(isIndexBuild)
-      .map(({ spec }) => ({ ...spec, mayBeBuilding: true })),
-  ];
-}
-
 function servesWanted(index: IndexInfo, wanted: PhysicalIndex): boolean {
   return (
     fieldsKey(Object.keys(index.key)) === fieldsKey(wanted.fields) &&
@@ -369,21 +332,18 @@ async function finishIndexes(
   await collection.createIndexes([...new Set(serving)]);
 }
 
-/**
- * Builds the missing indexes before it drops those they replace, so a query of this version or of
- * the one before always finds an index on the declared fields. Only an index that holds the name of
- * a missing one goes first, since MongoDB refuses to build a second index under a name. It ends once
- * every unique index is finished, whichever instance builds it.
- */
-async function syncIndexes(
-  db: Db,
-  collectionId: string,
+/** What an index sync changes: an index in `blocking` holds the name of a missing one. */
+interface IndexChanges {
+  missing: PhysicalIndex[];
+  blocking: IndexInfo[];
+  former: IndexInfo[];
+  awaited: PhysicalIndex[];
+}
+
+function indexChanges(
+  existing: ListedIndex[],
   table: TableDefinition,
-  signal?: AbortSignal,
-) {
-  const collection = db.collection(collectionId);
-  const existing = await listIndexes(db, collectionId);
-  signal?.throwIfAborted();
+): IndexChanges {
   const wantedIndexes = [
     INSTANCE_INDEX,
     ...Object.entries(table.indexes).flatMap(([indexId, index]) =>
@@ -400,12 +360,6 @@ async function syncIndexes(
   );
   const holdsWantedName = (index: IndexInfo) =>
     missing.some((wanted) => index.name === wanted.name);
-  await dropIndexesIfPresent(
-    collection,
-    replaced.filter(holdsWantedName),
-    signal,
-  );
-  await createIndexesTogether(collection, missing, signal);
   const former = replaced.filter((index) => !holdsWantedName(index));
   const awaited = wantedIndexes.filter(
     (wanted) =>
@@ -415,6 +369,37 @@ async function syncIndexes(
           (index) => index.mayBeBuilding && servesWanted(index, wanted),
         )),
   );
+  return {
+    missing,
+    blocking: replaced.filter(holdsWantedName),
+    former,
+    awaited,
+  };
+}
+
+function isSynced(existing: ListedIndex[], table: TableDefinition): boolean {
+  const changes = indexChanges(existing, table);
+  return Object.values(changes).every((indexes) => indexes.length === 0);
+}
+
+/**
+ * Builds the missing indexes before it drops those they replace, so a query of this version or of
+ * the one before always finds an index on the declared fields. Only an index that holds the name of
+ * a missing one goes first, since MongoDB refuses to build a second index under a name. It ends once
+ * every unique index is finished, whichever instance builds it.
+ */
+async function syncIndexes(
+  db: Db,
+  collectionId: string,
+  table: TableDefinition,
+  signal?: AbortSignal,
+) {
+  const collection = db.collection(collectionId);
+  const existing = await ListIndexes(db, collectionId);
+  signal?.throwIfAborted();
+  const { missing, blocking, former, awaited } = indexChanges(existing, table);
+  await dropIndexesIfPresent(collection, blocking, signal);
+  await createIndexesTogether(collection, missing, signal);
   if (awaited.length === 0) {
     return;
   }
@@ -435,16 +420,31 @@ async function initializeTable(
   await syncIndexes(db, mongoCollection, table, signal);
 }
 
+/**
+ * Creates the collections and indexes the schema misses. One listing tells which tables miss nothing;
+ * the others, or every table when there is no such listing, are listed again one by one.
+ */
 export async function InitializeSchema(
   schemaId: string,
   schema: SchemaDefinition,
   signal?: AbortSignal,
 ) {
   const db = await GetDatabase();
-  const existingCollections = new Set(
-    (await db.listCollections().toArray()).map((collection) => collection.name),
+  const listed = await ListCollectionIndexes(
+    db,
+    Object.keys(schema).map((tableId) => collectionName(schemaId, tableId)),
   );
-  const tables = Object.entries(schema)[Symbol.iterator]();
+  signal?.throwIfAborted();
+  const existingCollections = new Set(
+    listed?.keys() ??
+      (await db.listCollections().toArray()).map(({ name }) => name),
+  );
+  const tables = Object.entries(schema)
+    .filter(([tableId, table]) => {
+      const indexes = listed?.get(collectionName(schemaId, tableId));
+      return !indexes || !isSynced(indexes, table);
+    })
+    [Symbol.iterator]();
   const failures: unknown[] = [];
   const work = async () => {
     for (const [tableId, table] of tables) {

@@ -97,6 +97,11 @@ function indexDocument(index: PhysicalIndex): IndexDocument {
   return document;
 }
 
+/** The collections a `$listCatalog` pipeline on `first` reads: `first`, and each one a `$unionWith` adds. */
+function catalogNames(first: string, stages: { $unionWith?: { coll: string } }[]): string[] {
+  return [first, ...stages.flatMap(({ $unionWith }) => ($unionWith ? [$unionWith.coll] : []))];
+}
+
 /**
  * An in-memory MongoDB database that answers the driver calls
  * `InitializeSchema` (src/connection.ts) makes, with the error codes mongod
@@ -180,6 +185,29 @@ export class FakeDatabase {
     });
   }
 
+  /** Answers `$listCatalog` for the collections that exist, with every index finished. */
+  private listCatalog(names: string[]) {
+    return this.call(`$listCatalog ${names.join(", ")}`, () =>
+      names.flatMap((name) => {
+        const indexes = this.collections.get(name);
+        return indexes
+          ? [
+              {
+                name,
+                type: "collection",
+                md: {
+                  indexes: indexes.map((index) => ({
+                    spec: indexDocument(index),
+                    ready: true,
+                  })),
+                },
+              },
+            ]
+          : [];
+      }),
+    );
+  }
+
   private read(label: string): Promise<never[]> {
     return this.call(label, () => {
       this.reads.set(actor.getStore() ?? "setup", {
@@ -196,7 +224,10 @@ export class FakeDatabase {
 
   collection(name: string) {
     return {
-      aggregate: () => this.rows(`${name} aggregate`),
+      aggregate: (stages: { $unionWith?: { coll: string } }[]) =>
+        stages.some((stage) => "$listCatalog" in stage)
+          ? { toArray: () => this.listCatalog(catalogNames(name, stages)) }
+          : this.rows(`${name} aggregate`),
       find: () => ({
         project: () => ({ toArray: () => this.read(`${name} find`) }),
       }),

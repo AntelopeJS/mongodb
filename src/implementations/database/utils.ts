@@ -223,6 +223,8 @@ export class DecodingContext {
    * is planned from this source instead.
    */
   public mapVarSources = new Map<string, DecodedOperand>();
+  /** What the whole query reads, shared by its subqueries. */
+  public reads = { hasObjectKeys: false };
 
   /**
    * A child scope that adds `bindings` to this context's args, for a function body. Two bodies
@@ -233,6 +235,7 @@ export class DecodingContext {
     scope.args = { ...this.args, ...bindings };
     scope.subquery = this.subquery;
     scope.mapVarSources = this.mapVarSources;
+    scope.reads = this.reads;
     return scope;
   }
 
@@ -291,6 +294,7 @@ export class DecodingContext {
       }
     }
     newContext.mapVarSources = new Map(this.mapVarSources);
+    newContext.reads = this.reads;
     return newContext;
   }
 }

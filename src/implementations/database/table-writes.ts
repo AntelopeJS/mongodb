@@ -18,7 +18,8 @@ interface WriteTarget {
   hint: Document | undefined;
 }
 
-function MatchesOnStoredRows(pipeline: Document[]) {
+/** The matches `pipeline` makes on stored rows, and whether it is nothing but them and sorts. */
+export function MatchesOnStoredRows(pipeline: Document[]) {
   const matches: unknown[] = [];
   for (const stage of pipeline) {
     if ("$match" in stage) {
@@ -46,9 +47,18 @@ function RowsFromPrimary(
     .toArray();
 }
 
-function StillMatching(rows: BsonDocument[], matches: unknown[]): Document {
-  const ids = rows.map((row) => row[PRIMARY_KEY]);
+function StillMatching(ids: unknown[], matches: unknown[]): Document {
   return { $and: [{ [PRIMARY_KEY]: { $in: ids } }, ...matches] };
+}
+
+/** The filters that, one write each, select the rows of `ids` that still pass `matches`. */
+export function FiltersOnIds(ids: unknown[], matches: unknown[]): Document[] {
+  const filters: Document[] = [];
+  for (let start = 0; start < ids.length; start += IDS_PER_WRITE) {
+    const batch = ids.slice(start, start + IDS_PER_WRITE);
+    filters.push(StillMatching(batch, matches));
+  }
+  return filters;
 }
 
 /**
@@ -66,12 +76,11 @@ async function WriteTargets(
     return [{ filter, hint: selected.hint }];
   }
   const rows = await RowsFromPrimary(collection, selected);
-  const targets: WriteTarget[] = [];
-  for (let start = 0; start < rows.length; start += IDS_PER_WRITE) {
-    const batch = rows.slice(start, start + IDS_PER_WRITE);
-    targets.push({ filter: StillMatching(batch, matches), hint: ID_HINT });
-  }
-  return targets;
+  const ids = rows.map((row) => row[PRIMARY_KEY]);
+  return FiltersOnIds(ids, matches).map((filter) => ({
+    filter,
+    hint: ID_HINT,
+  }));
 }
 
 /** Applies `change` to each selected row. Answers how many rows it modified. */
@@ -151,7 +160,7 @@ export async function UpdateWithLookups(
   const { modifiedCount } = await collection.bulkWrite(
     rows.map((row) => ({
       updateOne: {
-        filter: StillMatching([row], matches),
+        filter: StillMatching([row[PRIMARY_KEY]], matches),
         update: [
           {
             $set: Object.fromEntries(

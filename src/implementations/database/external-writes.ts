@@ -18,19 +18,22 @@ import { TimeLimit } from "./external-probe";
 import {
   type BsonDocument,
   type BsonValue,
-  ConstantKind,
+  KeyMatch,
   KeyText,
-  KeyValues,
 } from "./external-read";
 import { KeylessWriteRefusal } from "./external-refusals";
+import { FiltersOnIds, MatchesOnStoredRows } from "./table-writes";
+import { isDocument, Temporary } from "./utils";
 
 /** How an insert treats a document whose `_id` already exists. */
 type ConflictMode = "update" | "replace";
 
 type NativeCollection = Collection<Document>;
 
-const NOTHING: Document = { _id: { $in: [] } };
 const CANONICAL = { relaxed: false };
+
+/** Where a write reads what it is about to change: a secondary may be behind. */
+const PRIMARY = "primary";
 
 const KEY_RENDERINGS: Record<KeyClass, (key: BsonValue) => string> = {
   objectId: (key) => (key instanceof BSON.ObjectId ? key.toHexString() : ""),
@@ -52,11 +55,28 @@ function RenderKey(key: KeyClass, value: BsonValue): string {
   return KEY_RENDERING_BY_CLASS.get(key)?.(value) ?? "";
 }
 
-/** An `_id` an aggregation answered, rendered or native, as the native key. */
-function NativeKey(key: KeyClass, id: BsonValue): BsonValue {
-  return ConstantKind(id) === "string" && key !== "string"
-    ? KeyValues(key, [id])[0]
-    : id;
+/**
+ * The `_id`s the selection answers, as stored. The projection that normalizes the rows renders
+ * them, and two stored keys may read as one text, so it carries the stored one along.
+ */
+async function StoredIds(
+  native: NativeCollection,
+  pipeline: Document[],
+): Promise<BsonValue[]> {
+  const stored = Temporary("key");
+  const stages = pipeline.map((stage) => {
+    const projection: unknown = stage.$project;
+    return isDocument(projection)
+      ? { $project: { ...projection, [stored]: "$_id" } }
+      : stage;
+  });
+  const rows = await native
+    .aggregate<BsonDocument>(
+      [...stages, { $project: { _id: { $ifNull: [`$${stored}`, "$_id"] } } }],
+      { readPreference: PRIMARY, ...TimeLimit() },
+    )
+    .toArray();
+  return rows.map((row) => row._id);
 }
 
 function KeyClassOf(collection: ExternalCollection): KeyClass {
@@ -67,35 +87,20 @@ function KeyClassOf(collection: ExternalCollection): KeyClass {
 }
 
 /**
- * The filter a write applies: the selection's own matches when it is nothing else, otherwise the
- * `_id`s the selection answers, so a sort, a page or a comparison on a normalized value selects
- * the documents written exactly as it selects those read.
+ * The filters a write applies, one command each: the selection's own matches when it is nothing
+ * else, otherwise the `_id`s the selection answers, so a page or a comparison on a normalized value
+ * selects the documents written as it selects those read. The `_id`s keep the matches made on stored
+ * documents, which a document may no longer pass by then.
  */
-async function WriteTarget(
-  collection: ExternalCollection,
+async function WriteTargets(
+  native: NativeCollection,
   pipeline: Document[],
-): Promise<Document> {
-  const key = KeyClassOf(collection);
-  const matches = pipeline.filter((stage) => "$match" in stage);
-  if (matches.length === pipeline.length) {
-    if (matches.length === 0) {
-      return {};
-    }
-    const conditions: unknown[] = [];
-    for (const stage of matches) {
-      conditions.push(stage.$match);
-    }
-    return { $and: conditions };
+): Promise<Document[]> {
+  const { matches, isWholePipeline } = MatchesOnStoredRows(pipeline);
+  if (isWholePipeline) {
+    return [matches.length > 0 ? { $and: matches } : {}];
   }
-  const native = (await GetDatabase()).collection(collection.collection);
-  const rows = await native
-    .aggregate([...pipeline, { $project: { _id: 1 } }], TimeLimit())
-    .toArray();
-  return {
-    _id: {
-      $in: rows.map((row: BsonDocument) => NativeKey(key, row._id)),
-    },
-  };
+  return FiltersOnIds(await StoredIds(native, pipeline), matches);
 }
 
 function KeyFilter(key: BsonValue): Document {
@@ -106,11 +111,7 @@ function KeyAssertion(
   collection: ExternalCollection,
   key: BsonValue,
 ): Document {
-  if (key === undefined) {
-    return {};
-  }
-  const [parsed] = KeyValues(KeyClassOf(collection), [key]);
-  return parsed === undefined ? NOTHING : { _id: { $eq: parsed } };
+  return key === undefined ? {} : KeyMatch(KeyClassOf(collection), [key]);
 }
 
 function UpdatePipeline(fields: Document, removed: string[]): Document[] {
@@ -189,7 +190,7 @@ async function RefuseUnconverted(
         { $expr: { $or: unconverted.map((value) => value.differs) } },
       ],
     },
-    TimeLimit(),
+    { readPreference: PRIMARY, ...TimeLimit() },
   );
   if (differing > 0) {
     throw InvalidValues(
@@ -202,7 +203,7 @@ async function RefuseUnconverted(
 async function Modify(
   collection: ExternalCollection,
   native: NativeCollection,
-  target: Document,
+  targets: Document[],
   write: { mode: WriteMode; value: Document },
 ): Promise<number> {
   const payload = SplitPayload(collection, write.mode, write.value);
@@ -210,10 +211,17 @@ async function Modify(
   if (stages.length === 0) {
     return 0;
   }
-  const filter = { $and: [target, KeyAssertion(collection, payload.key)] };
-  await RefuseUnconverted(collection, native, filter, payload.unconverted);
-  const result = await native.updateMany(filter, stages, TimeLimit());
-  return result.modifiedCount;
+  const assertion = KeyAssertion(collection, payload.key);
+  const filters = targets.map((target) => ({ $and: [target, assertion] }));
+  for (const filter of filters) {
+    await RefuseUnconverted(collection, native, filter, payload.unconverted);
+  }
+  let updated = 0;
+  for (const filter of filters) {
+    const result = await native.updateMany(filter, stages, TimeLimit());
+    updated += result.modifiedCount;
+  }
+  return updated;
 }
 
 /** One write on an external collection, as `SelectionQuery` hands it over. */
@@ -233,12 +241,17 @@ async function Run(
     const values = [write.value].flat();
     return Insert(collection, native, values, write.conflict);
   }
-  const target = await WriteTarget(collection, write.pipeline);
+  const targets = await WriteTargets(native, write.pipeline);
   if (write.kind === "delete") {
-    return (await native.deleteMany(target, TimeLimit())).deletedCount;
+    let deleted = 0;
+    for (const target of targets) {
+      const result = await native.deleteMany(target, TimeLimit());
+      deleted += result.deletedCount;
+    }
+    return deleted;
   }
   const mode: WriteMode = write.kind === "replace" ? "replace" : "update";
-  return Modify(collection, native, target, {
+  return Modify(collection, native, targets, {
     mode,
     value: [write.value].flat()[0],
   });
