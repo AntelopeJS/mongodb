@@ -1,6 +1,7 @@
 import type {
   ColumnDescription,
   DeclaredReading,
+  Measure,
 } from "@antelopejs/interface-database-catalog";
 import { Binary, type Document } from "mongodb";
 
@@ -8,13 +9,14 @@ import {
   type DeclaredKind,
   type KeyFinding,
   READS,
+  UNADDRESSABLE_NAME,
 } from "../database/external-descriptor";
 import {
   UUID_SUBTYPE,
   type ValidatorProperty,
   type ValidatorSchema,
 } from "../database/external-probe";
-import { Described, type Source, ValueOf } from "./measures";
+import { Described, Failure, type Source, ValueOf } from "./measures";
 
 /** How many sampled values of one native type one field holds. */
 interface FieldType {
@@ -43,6 +45,8 @@ interface CountRow {
 const ID_FIELD = "_id";
 const DOMINANT_SHARE = 0.8;
 const PERCENT = 100;
+const UNADDRESSABLE =
+  "MongoDB reads a name with a dot or a leading $ as a path or an operator";
 const NULL_TYPES = new Set(["null", "undefined"]);
 const GENERATED_KEYS = new Set(["objectId", "uuid"]);
 const READ_ONLY =
@@ -98,26 +102,35 @@ const FALLBACK_ROWS = 1000;
 
 /**
  * The sampled native types of every top-level field, with the number of documents sampled. A
- * sample whose read runs out of time is read again from its first 1,000 documents.
+ * sample whose read runs out of time is read again from its first 1,000 documents, and one that
+ * still does not finish rejects: it says nothing of the fields.
  */
-async function SampledFields(source: Source): Promise<SampledStats> {
+async function SampledFields(
+  source: Source,
+  relation: string,
+): Promise<SampledStats> {
   const smaller = {
     ...source,
     stages: [...source.stages, { $limit: FALLBACK_ROWS }],
   };
-  return (
-    (await FieldsOf(source)) ??
-    (await FieldsOf(smaller)) ?? { rows: 0, fields: [] }
-  );
+  const whole = await FieldsOf(source);
+  const sampled = whole.status === "ok" ? whole : await FieldsOf(smaller);
+  if (sampled.status !== "ok") {
+    throw new Error(
+      `The sample of '${relation}' did not finish: ${Failure(sampled)}`,
+    );
+  }
+  return sampled.value;
 }
 
-async function FieldsOf(source: Source): Promise<SampledStats | undefined> {
-  const counted = ValueOf(
-    await Described<CountRow>(source, [{ $count: "rows" }]),
-  );
+async function FieldsOf(source: Source): Promise<Measure<SampledStats>> {
+  const counted = await Described<CountRow>(source, [{ $count: "rows" }]);
+  if (counted.status !== "ok") {
+    return counted;
+  }
   const measured = await Described<FieldGroup>(source, FIELD_TYPES);
   if (measured.status !== "ok") {
-    return undefined;
+    return measured;
   }
   const groups = measured.value;
   const fields = new Map<string, FieldStats>();
@@ -132,30 +145,30 @@ async function FieldsOf(source: Source): Promise<SampledStats | undefined> {
     fields.set(group._id.field, stats);
   }
   return {
-    rows: counted?.[0]?.rows ?? 0,
-    fields: [...fields.values()].sort((left, right) =>
-      left.name === ID_FIELD
-        ? -1
-        : right.name === ID_FIELD
-          ? 1
-          : left.position - right.position,
-    ),
+    status: "ok",
+    value: {
+      rows: counted.value[0]?.rows ?? 0,
+      fields: [...fields.values()].sort((left, right) =>
+        left.name === ID_FIELD
+          ? -1
+          : right.name === ID_FIELD
+            ? 1
+            : left.position - right.position,
+      ),
+    },
   };
 }
 
 async function ElementTypes(
   source: Source,
   field: string,
-): Promise<FieldType[]> {
-  const groups =
-    ValueOf(
-      await Described<{ _id: string; count: number }>(source, [
-        { $project: { element: `$${field}` } },
-        { $unwind: "$element" },
-        { $group: { _id: { $type: "$element" }, count: { $sum: 1 } } },
-      ]),
-    ) ?? [];
-  return groups.map((group) => ({ type: group._id, count: group.count }));
+): Promise<Measure<FieldType[]>> {
+  return Described<FieldType>(source, [
+    { $project: { element: `$${field}` } },
+    { $unwind: "$element" },
+    { $group: { _id: { $type: "$element" }, count: { $sum: 1 } } },
+    { $project: { _id: 0, type: "$_id", count: 1 } },
+  ]);
 }
 
 function Values(types: FieldType[]): FieldType[] {
@@ -247,14 +260,32 @@ function ScalarAccepts(
   return accepts;
 }
 
-/** An array whose elements share one scalar or document type reads as `T[]`; a mixed one, as nothing. */
-function ArrayAccepts(
-  elements: FieldType[],
-  types: FieldType[],
-): DeclaredReading[] {
-  const values = Values(elements);
-  const kind = values.length === 1 ? READINGS.get(values[0].type) : undefined;
-  return kind && kind !== "array" ? [Reading(`${kind}[]`, "array", types)] : [];
+/** The one declaration that reads every element of an array, `array` and mixed elements having none. */
+function ElementKind(elements: FieldType[]): DeclaredKind | undefined {
+  const kinds = new Set(
+    Values(elements).map((entry) => READINGS.get(entry.type)),
+  );
+  const [kind] = kinds;
+  return kinds.size === 1 && kind !== "array" ? kind : undefined;
+}
+
+/** Why an array has no declaration, when no declaration reads all its elements. */
+function UnsupportedElements(
+  elements: Measure<FieldType[]>,
+): string | undefined {
+  if (elements.status !== "ok") {
+    return `the read of its elements did not finish: ${Failure(elements)}`;
+  }
+  const values = Values(elements.value);
+  if (values.length === 0) {
+    return "the sample holds no element of it";
+  }
+  if (ElementKind(values)) {
+    return undefined;
+  }
+  return values.length === 1
+    ? `elements of type ${values[0].type} are not supported`
+    : `its elements read as no one declaration: ${Shares(values)}`;
 }
 
 function Unsupported(
@@ -277,8 +308,8 @@ interface DescribedField {
   stats: FieldStats;
   rows: number;
   property?: ValidatorProperty;
-  required: boolean;
-  elements: FieldType[];
+  /** The types of its elements, for a field that mostly holds arrays. */
+  elements?: Measure<FieldType[]>;
 }
 
 function ValidatorTypes(property: ValidatorProperty | undefined): FieldType[] {
@@ -299,8 +330,12 @@ function Accepts(
   if (field.stats.name === ID_FIELD) {
     return key.key ? [{ declared: "string" }] : [];
   }
+  if (UNADDRESSABLE_NAME.test(field.stats.name)) {
+    return [];
+  }
   if (kind === "array") {
-    return ArrayAccepts(field.elements, types);
+    const element = ElementKind(ValueOf(field.elements) ?? []);
+    return element ? [Reading(`${element}[]`, "array", types)] : [];
   }
   return kind ? ScalarAccepts(kind, types) : [];
 }
@@ -315,44 +350,59 @@ function Native(
   return `${Shares(types) || "null"}${validatorType}`;
 }
 
-/** What a column says beside its declarations: why it has none, why it is read-only, its enum. */
-function Remarks(
+/** Why a field has no declaration, when it has none. */
+function Refusal(
   field: DescribedField,
   types: FieldType[],
   key: KeyFinding,
+): string | undefined {
+  if (field.stats.name === ID_FIELD) {
+    return key.reason;
+  }
+  if (UNADDRESSABLE_NAME.test(field.stats.name)) {
+    return UNADDRESSABLE;
+  }
+  const kind = DominantKind(types);
+  return kind === "array" && field.elements
+    ? UnsupportedElements(field.elements)
+    : Unsupported(types, kind);
+}
+
+/** What a column says beside its declarations: why it is read-only, its enum. */
+function Remarks(
+  field: DescribedField,
+  types: FieldType[],
 ): Partial<ColumnDescription> {
   const kind = DominantKind(types);
-  const isKeyless = field.stats.name === ID_FIELD && !key.key;
+  const isKey = field.stats.name === ID_FIELD;
   const remarks: Partial<ColumnDescription> = {};
-  const unsupported = isKeyless ? key.reason : Unsupported(types, kind);
-  if (unsupported) {
-    remarks.unsupported = unsupported;
-  }
-  if (kind === "object" || kind === "array") {
+  if (!isKey && (kind === "object" || kind === "array")) {
     remarks.readOnly = READ_ONLY;
   }
-  if (field.property?.enum) {
-    remarks.enumLabels = field.property.enum.map(String);
+  const labels = field.property?.enum?.filter((value) => value !== null);
+  if (labels) {
+    remarks.enumLabels = labels.map(String);
   }
   return remarks;
 }
 
 function Column(field: DescribedField, key: KeyFinding): ColumnDescription {
   const { stats, property } = field;
-  const types = stats.types.length > 0 ? stats.types : ValidatorTypes(property);
+  const sampled = Values(stats.types);
+  const types = sampled.length > 0 ? stats.types : ValidatorTypes(property);
   const accepts = Accepts(field, types, key);
-  const { unsupported, ...remarks } = Remarks(field, types, key);
   const column: ColumnDescription = {
     name: stats.name,
     native: Native(types, property),
-    nullable: Total(Values(stats.types)) < field.rows && !field.required,
+    nullable: Total(sampled) < field.rows,
     hasDefault: stats.name === ID_FIELD && GENERATED_KEYS.has(key.key ?? ""),
     generated: false,
     identity: null,
     accepts,
     comment: property?.description ?? null,
-    ...remarks,
+    ...Remarks(field, types),
   };
+  const unsupported = Refusal(field, types, key);
   if (accepts.length === 0 && unsupported) {
     column.unsupported = unsupported;
   }
@@ -382,17 +432,18 @@ function WithValidatorFields(
  * `_id` first: their native types and shares, the declarations that read them, and what is lost.
  */
 export async function DescribeColumns(
+  relation: string,
   source: Source,
   validator: ValidatorSchema | undefined,
   key: KeyFinding,
 ): Promise<ColumnDescription[]> {
-  const sampled = await SampledFields(source);
+  const sampled = await SampledFields(source, relation);
   const columns: ColumnDescription[] = [];
   for (const stats of WithValidatorFields(sampled.fields, validator)) {
     const elements =
       DominantKind(stats.types) === "array"
         ? await ElementTypes(source, stats.name)
-        : [];
+        : undefined;
     columns.push(
       Column(
         {
@@ -403,7 +454,6 @@ export async function DescribeColumns(
             Object.hasOwn(validator.properties, stats.name)
               ? validator.properties[stats.name]
               : undefined,
-          required: validator?.required?.includes(stats.name) ?? false,
           elements,
         },
         key,

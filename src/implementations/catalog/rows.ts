@@ -8,7 +8,7 @@ import {
 import { Binary, type Document } from "mongodb";
 
 import { Locate, SelectColumns } from "./locate";
-import { Measured } from "./measures";
+import { Failure, Measured } from "./measures";
 import { TextOf } from "./text";
 
 const UUID_SUBTYPE = 4;
@@ -52,7 +52,7 @@ export async function SampleRelationRows(
   const measured = await Measured(source, [{ $limit: limit }]);
   if (measured.status !== "ok") {
     throw new Error(
-      `The sample of '${request.relation}' did not finish: ${measured.status === "timeout" ? "timeout" : measured.code}`,
+      `The sample of '${request.relation}' did not finish: ${Failure(measured)}`,
     );
   }
   return {

@@ -5,7 +5,12 @@ import type {
   RelationSummary,
   RelationWrites,
 } from "@antelopejs/interface-database-catalog";
-import type { CollectionInfo, Db, Document } from "mongodb";
+import type {
+  CollectionInfo,
+  Db,
+  Document,
+  IndexDescriptionInfo,
+} from "mongodb";
 
 import { GetDatabase } from "../../connection";
 import {
@@ -19,6 +24,10 @@ import { DescribeColumns } from "./columns";
 import { type Source, SourceFor } from "./measures";
 
 const SYSTEM_PREFIX = "system.";
+/** The index MongoDB makes on every `_id`, which it lists without `unique`. */
+const ID_INDEX = "_id_";
+/** The key a text index holds beside its text, which names no field. */
+const TEXT_TERM_WEIGHT = "_ftsx";
 const READ_ACTION = "find";
 const WRITE_ACTIONS: Record<keyof RelationWrites, string> = {
   insert: "insert",
@@ -159,8 +168,13 @@ export function Writes(relation: ListedRelation): RelationWrites {
   };
 }
 
+const UNREADABLE = "the connected account cannot read it";
+
 /** The key type class of a listed relation, or why it has none. */
 async function KeyFinding(relation: ListedRelation): Promise<Finding> {
+  if (!Reads(relation)) {
+    return { reason: UNREADABLE };
+  }
   const kind = KindOf(relation.info);
   const ends =
     kind === "collection"
@@ -173,8 +187,9 @@ const PRIMARY_KEY: RelationKey = { columns: ["_id"], source: "primary" };
 
 /**
  * One relation's summary: a view is a `view`, and a collection, time-series included, a
- * `table`; its key is `_id` when both ends of the `_id` index share one type class. It reads
- * the finding and the source it is not given, and never counts the rows of a view.
+ * `table`; its key is `_id` when both ends of the `_id` index share one type class. One the account
+ * cannot read is unmappable, since registration refuses it. It reads the finding and the source it
+ * is not given, and never counts the rows of a view.
  */
 export async function Summarize(
   relation: ListedRelation,
@@ -194,9 +209,20 @@ export async function Summarize(
     estimatedRows,
     estimate: estimatedRows === null ? null : "statistics",
     key: key ? PRIMARY_KEY : null,
+    ...(!Reads(relation) && { unmappable: UNREADABLE }),
     writes: Writes(relation),
     comment: ValidatorOf(relation.info)?.description ?? null,
   };
+}
+
+/** The fields of an index. A text index keeps the names of its text fields in its weights. */
+function IndexColumns(index: IndexDescriptionInfo): string[] {
+  return Object.entries(index.key).flatMap(([field, kind]) => {
+    if (kind === "text") {
+      return Object.keys(index.weights ?? {});
+    }
+    return field === TEXT_TERM_WEIGHT && index.weights ? [] : [field];
+  });
 }
 
 async function Indexes(relation: ListedRelation) {
@@ -206,8 +232,8 @@ async function Indexes(relation: ListedRelation) {
   const indexes = await relation.db.collection(relation.info.name).indexes();
   return indexes.map((index) => ({
     name: index.name ?? "",
-    columns: Object.keys(index.key),
-    unique: index.unique === true,
+    columns: IndexColumns(index),
+    unique: index.unique === true || index.name === ID_INDEX,
   }));
 }
 
@@ -223,6 +249,7 @@ export async function DescribeRelation(
     description: {
       ...(await Summarize(relation, finding, source)),
       columns: await DescribeColumns(
+        RelationName(relation),
         source,
         ValidatorOf(relation.info),
         finding,
