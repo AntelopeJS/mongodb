@@ -9,13 +9,14 @@ import type { CollectionInfo, Db, Document } from "mongodb";
 
 import { GetDatabase } from "../../connection";
 import {
+  type KeyClass,
   type KeyFinding as Finding,
   KeyOf,
 } from "../database/external-descriptor";
 import { KindOf, ReadEnds, ValidatorOf } from "../database/external-probe";
 import { isDocument, isString } from "../database/utils";
 import { DescribeColumns } from "./columns";
-import { EstimatedRows, MeasuredCollection } from "./measures";
+import { type Source, SourceFor } from "./measures";
 
 const SYSTEM_PREFIX = "system.";
 const READ_ACTION = "find";
@@ -35,6 +36,14 @@ export interface ListedRelation {
   db: Db;
   info: CollectionInfo;
   privileges: Privilege[];
+}
+
+/** A relation in full, with the key type class and the documents its description was read from. */
+export interface DescribedRelation {
+  /** The key type class, when both ends of the `_id` index share one. */
+  key?: KeyClass;
+  source: Source;
+  description: RelationDescription;
 }
 
 /** The name of the first user the connection authenticated as, or `""` when none is. */
@@ -151,7 +160,7 @@ export function Writes(relation: ListedRelation): RelationWrites {
 }
 
 /** The key type class of a listed relation, or why it has none. */
-export async function KeyFinding(relation: ListedRelation): Promise<Finding> {
+async function KeyFinding(relation: ListedRelation): Promise<Finding> {
   const kind = KindOf(relation.info);
   const ends =
     kind === "collection"
@@ -164,24 +173,27 @@ const PRIMARY_KEY: RelationKey = { columns: ["_id"], source: "primary" };
 
 /**
  * One relation's summary: a view is a `view`, and a collection, time-series included, a
- * `table`; its key is `_id` when both ends of the `_id` index share one type class.
+ * `table`; its key is `_id` when both ends of the `_id` index share one type class. It reads
+ * the finding and the source it is not given, and never counts the rows of a view.
  */
 export async function Summarize(
   relation: ListedRelation,
+  finding?: Finding,
+  source?: Source,
 ): Promise<RelationSummary> {
   const kind = KindOf(relation.info);
-  const finding = await KeyFinding(relation);
-  const estimatedRows =
+  const { key } = finding ?? (await KeyFinding(relation));
+  const { estimatedRows } =
     kind === "view"
-      ? null
-      : await EstimatedRows(await MeasuredCollection(relation.info.name));
+      ? { estimatedRows: null }
+      : (source ?? (await SourceFor(relation.info.name)));
   return {
     schema: relation.db.databaseName,
     name: relation.info.name,
     kind: kind === "view" ? "view" : "table",
     estimatedRows,
     estimate: estimatedRows === null ? null : "statistics",
-    key: finding.key ? PRIMARY_KEY : null,
+    key: key ? PRIMARY_KEY : null,
     writes: Writes(relation),
     comment: ValidatorOf(relation.info)?.description ?? null,
   };
@@ -202,18 +214,22 @@ async function Indexes(relation: ListedRelation) {
 /** One relation in full: its summary, its fields from the validator and a sample, its indexes. */
 export async function DescribeRelation(
   relation: ListedRelation,
-): Promise<RelationDescription> {
-  const summary = await Summarize(relation);
+): Promise<DescribedRelation> {
   const finding = await KeyFinding(relation);
+  const source = await SourceFor(relation.info.name);
   return {
-    ...summary,
-    columns: await DescribeColumns(
-      relation.info.name,
-      ValidatorOf(relation.info),
-      finding,
-    ),
-    indexes: await Indexes(relation),
-    references: [],
-    referencedBy: [],
+    key: finding.key,
+    source,
+    description: {
+      ...(await Summarize(relation, finding, source)),
+      columns: await DescribeColumns(
+        source,
+        ValidatorOf(relation.info),
+        finding,
+      ),
+      indexes: await Indexes(relation),
+      references: [],
+      referencedBy: [],
+    },
   };
 }

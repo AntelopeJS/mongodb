@@ -1,26 +1,20 @@
-import type {
-  ColumnDescription,
-  RelationDescription,
-} from "@antelopejs/interface-database-catalog";
+import type { ColumnDescription } from "@antelopejs/interface-database-catalog";
 
 import { GetDatabase } from "../../connection";
-import type { CollectionKind, KeyClass } from "../database/external-descriptor";
+import type { CollectionKind } from "../database/external-descriptor";
 import { KindOf } from "../database/external-probe";
 import {
+  type DescribedRelation,
   DescribeRelation,
-  KeyFinding,
   type ListedRelation,
   ReadRelations,
 } from "./discovery";
 
 /** A relation a catalog call names, found and described. */
-export interface Located {
+export interface Located extends DescribedRelation {
   name: string;
   kind: CollectionKind;
-  /** The key type class, when both ends of the `_id` index share one. */
-  key?: KeyClass;
   listed: ListedRelation;
-  description: RelationDescription;
 }
 
 /** Finds `"database.collection"` in the configured database, which is the only schema it has. */
@@ -40,9 +34,8 @@ export async function Locate(relation: string): Promise<Located> {
   return {
     name,
     kind: KindOf(listed.info),
-    key: (await KeyFinding(listed)).key,
     listed,
-    description: await DescribeRelation(listed),
+    ...(await DescribeRelation(listed)),
   };
 }
 

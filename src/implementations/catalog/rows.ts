@@ -8,7 +8,7 @@ import {
 import { Binary, type Document } from "mongodb";
 
 import { Locate, SelectColumns } from "./locate";
-import { Measured, SourceFor } from "./measures";
+import { Measured } from "./measures";
 import { TextOf } from "./text";
 
 const UUID_SUBTYPE = 4;
@@ -48,7 +48,7 @@ export async function SampleRelationRows(
   const columns = SelectColumns(located, request.columns).map(
     (column) => column.name,
   );
-  const source = await SourceFor(located.name);
+  const { source } = located;
   const measured = await Measured(source, [{ $limit: limit }]);
   if (measured.status !== "ok") {
     throw new Error(
