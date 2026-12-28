@@ -18,7 +18,7 @@ import {
 } from "./indexes";
 import { GetCollection } from "../../connection";
 import { ToChangeEvent } from "./change-event";
-import { TakeHeldRows } from "./held-rows";
+import { FIRST_REPLY_ROWS, TakeHeldRows } from "./held-rows";
 import { ForgetRefusedHint } from "./index-hints";
 import { RequirePreImages } from "./instance-scope";
 import type { BsonDocument, BsonValue } from "./external-read";
@@ -230,7 +230,10 @@ export class PipelineCore {
     const result = await this.readWithOptions(collection, async (options) => {
       const values: BsonValue[] = [];
       const take = (row: Document) => values.push(this.rowValue(row));
-      const cursor = collection.aggregate(this.pipeline, options);
+      const cursor = collection.aggregate(this.pipeline, {
+        ...options,
+        cursor: { batchSize: FIRST_REPLY_ROWS },
+      });
       for await (const row of cursor) {
         take(row);
         await TakeHeldRows(cursor, take);
