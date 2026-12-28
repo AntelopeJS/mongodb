@@ -106,4 +106,5 @@ Each scratch change was applied to `src/` at the sync commit. Every run exited 1
 | `nextRow` drops the `isClosed` test before the `aggregate` | `BROKEN CallsSettle`, `BROKEN NoServerCursorAfterClose`, `BROKEN NoRequestAfterClose` |
 | `closeCursor` drops its cursor without calling `close()` | `BROKEN NoServerCursorAfterClose` |
 | `openQuery` answers a query that was closed while it was decoded | `BROKEN NoRequestAfterClose` |
+| `firstRow` kills the cursor again for ever after a close | `BROKEN CallsSettle` |
 | `CloseCursor` closes the query twice | none: a second close changes nothing, and the check exits 0 |

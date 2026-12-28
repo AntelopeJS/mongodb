@@ -221,7 +221,7 @@ async function main(): Promise<number> {
     const isFinding = FINDINGS.has(rule);
     if (found) {
       console.log(`${isFinding ? "finding" : "BROKEN"} ${rule}\n${found.text}`);
-    } else if (isFinding) {
+    } else if (broken.length === 0 && isFinding) {
       changed = true;
       console.log(`HOLDS ${rule}`);
     } else if (broken.length === 0) {

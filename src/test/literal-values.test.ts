@@ -40,6 +40,7 @@ const INITIAL_COUNT = 1;
 const DOLLAR_INSTANCE = "$tenant";
 const CHANGED_ID = "record-changed";
 const RETRY_MS = 200;
+const PROBES = 25;
 
 const definition: SchemaDefinition = {
   [TABLE]: {
@@ -324,7 +325,9 @@ describe("$-prefixed string values: change feeds", () => {
       const change = cursor.next().finally(() => {
         isOpen = true;
       });
+      change.catch(() => undefined);
       for (let n = 0; !isOpen; n += 1) {
+        expect(n, "writes before the feed opens").to.be.below(PROBES);
         const row = record(`${CHANGED_ID}-${n}`, DOLLAR_VALUE);
         await instanceTable.insert(row).run();
         await delay(RETRY_MS);

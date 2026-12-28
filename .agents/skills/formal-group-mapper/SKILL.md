@@ -1,6 +1,6 @@
 ---
 name: formal-group-mapper
-description: Property check, with fast-check and a real mongod, of group(key, mapper) in @antelopejs/mongodb against the interface-database contract when a field of the mapper filters, orders or picks rows before it reduces them (src/implementations/database/pipeline.ts: stage_group). Use when a change touches stage_group or the pipeline stages a group mapper builds, or needs proof that one mapper field never changes its sibling fields or the group keys.
+description: Property check, with fast-check and a real mongod, of group(key, mapper) in @antelopejs/mongodb against the interface-database contract when a field of the mapper filters, orders or picks rows before it reduces them (stage_group in src/implementations/database/pipeline.ts). Use when a change touches stage_group or the pipeline stages a group mapper builds, or needs proof that one mapper field never changes its sibling fields or the group keys.
 ---
 
 # Formal check: `group` mappers whose fields filter or order

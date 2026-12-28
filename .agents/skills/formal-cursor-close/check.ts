@@ -55,7 +55,8 @@ async function runScenario(schedule: Schedule, scenario: Scenario): Promise<Run>
     await schedule.step();
     steps += 1;
     if (steps > MAX_STEPS) {
-      throw new Error(`more than ${MAX_STEPS} steps: a call does not settle`);
+      server.trace.push(`server: more than ${MAX_STEPS} steps, so it answers nothing more`);
+      return new Promise<never>(() => {});
     }
     return apply();
   };
