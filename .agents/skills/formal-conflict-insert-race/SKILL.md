@@ -1,6 +1,6 @@
 ---
 name: formal-conflict-insert-race
-description: Exhaustive interleaving check, with fast-check and a step scheduler, of concurrent conflict inserts (insert with conflict "update" or "replace") racing on one _id in @antelopejs/mongodb, with ordered bulk upserts of several writers, deletes of the writers' rows, and another instance inserting the same _id. Use when a change touches InsertUntilHeld or UpsertAll in src/implementations/database/conflict-upsert.ts, PrimaryKeyDuplicateAt in indexes.ts, insertWithConflict or identityFilter in selection.ts, or needs proof that a conflict insert resolves and applies unless another instance holds its _id.
+description: Exhaustive interleaving check, with fast-check and a step scheduler, of concurrent conflict inserts (insert with conflict "update" or "replace") racing on one _id in @antelopejs/mongodb, with ordered bulk upserts of several writers, deletes of the writers' rows, and another instance inserting the same _id. Use when a change touches src/implementations/database/conflict-upsert.ts, PrimaryKeyDuplicateAt in indexes.ts, insert in selection.ts, or needs proof that a conflict insert resolves and applies unless another instance holds its _id.
 ---
 
 # Formal check: conflict inserts racing on one `_id`
@@ -81,7 +81,7 @@ Replay a counterexample on `dist/`, built by `pnpm run build`, against a real mo
 
 | Part of the check | Code |
 | --- | --- |
-| conflict insert | `insertWithConflict` and `identityFilter` (implementations/database/selection.ts:69, 197-230), `RunQuery` (implementations/database/query.ts) |
+| conflict insert | `insert` (implementations/database/selection.ts), `UPSERTS` and `identityFilter` (implementations/database/conflict-upsert.ts), `RunQuery` (implementations/database/query.ts) |
 | plain inserts | `InsertUntilHeld` (implementations/database/conflict-upsert.ts) |
 | resume | `UpsertAll` (implementations/database/conflict-upsert.ts), `PrimaryKeyDuplicateAt` (implementations/database/indexes.ts:91) |
 | driver | `Connect` and `GetCollection` (connection.ts) over `fake-collection.ts` |

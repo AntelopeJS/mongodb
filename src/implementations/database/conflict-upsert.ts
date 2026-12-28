@@ -6,9 +6,43 @@ import {
 } from "mongodb";
 
 import { PrimaryKeyDuplicateAt } from "./indexes";
+import { INSTANCE_FIELD, IsReplacement } from "./utils";
 
 /** The fewest rows sent as plain inserts first. A refused try costs a round trip, which fewer rows do not repay. */
 const LEAST_INSERTS = 100;
+
+function identityFilter(doc: Document): Document {
+  const id: unknown = doc._id;
+  const instance: unknown = doc[INSTANCE_FIELD];
+  return { _id: id, [INSTANCE_FIELD]: instance };
+}
+
+const UPSERTS = {
+  update: (doc: Document): AnyBulkWriteOperation => ({
+    updateOne: {
+      filter: identityFilter(doc),
+      update: [
+        {
+          $replaceWith: {
+            $mergeObjects: ["$$ROOT", { $literal: doc }],
+          },
+        },
+      ],
+      upsert: true,
+    },
+  }),
+  replace: (doc: Document): AnyBulkWriteOperation => {
+    const target = { filter: identityFilter(doc), upsert: true };
+    return IsReplacement(doc)
+      ? { replaceOne: { ...target, replacement: doc } }
+      : {
+          updateOne: {
+            ...target,
+            update: [{ $replaceWith: { $literal: doc } }],
+          },
+        };
+  },
+};
 
 /**
  * Inserts the first of `documents`, in order, up to one whose `_id` exists, and answers how many it
@@ -38,7 +72,8 @@ async function InsertUntilHeld(
 
 /**
  * Writes `documents` in order, to the end: as plain inserts up to the first
- * `_id` that exists, then as the upserts `upsertOf` makes. An upsert that loses
+ * `_id` that exists, then as upserts that update or replace the row holding
+ * that `_id` in the document's instance. An upsert that loses
  * an `_id` race to a concurrent insert resumes from that operation, which then
  * matches the winner's row. An operation refused twice in a row throws: its
  * `_id` is held by another instance, or was deleted and inserted again between
@@ -47,10 +82,10 @@ async function InsertUntilHeld(
 export async function UpsertAll(
   collection: Collection,
   documents: Document[],
-  upsertOf: (document: Document) => AnyBulkWriteOperation,
+  conflictMode: keyof typeof UPSERTS,
 ): Promise<void> {
   const inserted = await InsertUntilHeld(collection, documents);
-  const operations = documents.slice(inserted).map(upsertOf);
+  const operations = documents.slice(inserted).map(UPSERTS[conflictMode]);
   let start = 0;
   let refused: number | undefined;
   while (start < operations.length) {
