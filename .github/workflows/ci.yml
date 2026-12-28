@@ -35,9 +35,9 @@ jobs:
       nightly: ${{ inputs.nightly == true }}
       formal-checks: |
         [
-          {"skill": "formal-add-sub-contract", "paths": ["src/implementations/database/expression.ts", "src/implementations/database/query.ts"]},
+          {"skill": "formal-add-sub-contract", "paths": ["src/implementations/database/date-operands.ts", "src/implementations/database/expression.ts", "src/implementations/database/query.ts"]},
           {"skill": "formal-conflict-insert-race", "paths": ["src/connection.ts", "src/implementations/database/conflict-upsert.ts", "src/implementations/database/indexes.ts", "src/implementations/database/query.ts", "src/implementations/database/selection.ts"]},
-          {"skill": "formal-cursor-close", "paths": ["src/connection.ts", "src/implementations/database/instance-scope.ts", "src/implementations/database/pipeline-core.ts", "src/implementations/database/query.ts", "src/schema-initialization.ts"]},
+          {"skill": "formal-cursor-close", "paths": ["src/connection.ts", "src/implementations/database/held-rows.ts", "src/implementations/database/instance-scope.ts", "src/implementations/database/pipeline-core.ts", "src/implementations/database/query.ts", "src/schema-initialization.ts"]},
           {"skill": "formal-group-mapper", "paths": ["src/implementations/database/expression.ts", "src/implementations/database/group-field.ts", "src/implementations/database/group-rows.ts", "src/implementations/database/pipeline-core.ts", "src/implementations/database/pipeline.ts", "src/implementations/database/query.ts", "src/implementations/database/selection.ts"]},
           {"skill": "formal-query-index-rebuild", "paths": ["src/connection.ts", "src/implementations/database/query.ts", "src/implementations/database/schema.ts", "src/implementations/database/selection.ts", "src/schema-initialization.ts"]}
         ]
