@@ -376,6 +376,11 @@ export class PipelineCore {
     );
   }
 
+  /** The filter `match`, with a native one beside its expression when an index of the table can serve it. */
+  protected withBounds(match: Document): Document {
+    return match;
+  }
+
   protected stage_changes() {
     assert(this.isChangeStream, "Changes call must be last");
     return this;
@@ -395,7 +400,7 @@ export class PipelineCore {
       this.getRoot(),
     ]);
     this.pipeline.push({
-      $match: { $expr: filterResult },
+      $match: this.withBounds({ $expr: filterResult }),
     });
     return this;
   }

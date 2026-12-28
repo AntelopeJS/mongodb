@@ -21,7 +21,7 @@ import { ExternalTarget } from "./external-selection";
 import { ExternalStages, MatchExternalRows } from "./external-stages";
 import { RunExternalWrite } from "./external-writes";
 import { UpsertAll } from "./conflict-upsert";
-import { CountOnKeys, RangeBounds } from "./index-bounds";
+import { CountOnKeys, PredicateBounds, RangeBounds } from "./index-bounds";
 import { ID_HINT, SearchHint } from "./index-hints";
 import {
   buildInitialPipeline,
@@ -53,6 +53,7 @@ import {
 } from "./table-writes";
 import {
   collectionName,
+  type DecodedOperand,
   DecodingContext,
   INSTANCE_FIELD,
   PRIMARY_KEY,
@@ -328,11 +329,14 @@ export class SelectionQuery extends AggregationPipeline {
       return;
     }
     const [field] = index.fields;
-    const readsIds = field === PRIMARY_KEY && IsConstantValue(rawValue);
+    const filterOn = await this.singleFieldKeysFilter(field, rawValue);
+    const { [PRIMARY_KEY]: ids } = filterOn((name) => name);
+    const readsIds =
+      field === PRIMARY_KEY && (IsConstantValue(rawValue) || ids !== undefined);
     if (readsIds && !this.external && !this.isChangeStream) {
       this.hint = ID_HINT;
     }
-    this.matchRows(await this.singleFieldKeysFilter(field, rawValue));
+    this.matchRows(filterOn);
   }
 
   private async singleFieldKeysFilter(
@@ -348,7 +352,8 @@ export class SelectionQuery extends AggregationPipeline {
     }
     const value = await DecodeValue(rawValue, this.context);
     const operator = isList ? "$in" : "$eq";
-    return (path) => ({ $expr: { [operator]: [`$${path(field)}`, value] } });
+    return (path) =>
+      this.withBounds({ $expr: { [operator]: [`$${path(field)}`, value] } });
   }
 
   private compoundKeysFilter(
@@ -392,6 +397,12 @@ export class SelectionQuery extends AggregationPipeline {
 
   protected override isCrossInstance(): boolean {
     return !this.external && this.instance.kind === "cross";
+  }
+
+  protected override withBounds(match: { $expr?: DecodedOperand }): Document {
+    return this.external
+      ? match
+      : { ...PredicateBounds(match.$expr, this), ...match };
   }
 
   protected override async stage_filter(stage: QueryStage<"filter">) {
