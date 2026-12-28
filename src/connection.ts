@@ -261,10 +261,7 @@ async function createIndexIfAbsent(
   wanted: PhysicalIndex,
 ) {
   try {
-    await collection.createIndex(wanted.fields, {
-      name: wanted.name,
-      unique: wanted.isUnique,
-    });
+    await collection.createIndexes([indexDescription(wanted)]);
   } catch (err) {
     if (!isServerError(err, INDEX_OPTIONS_CONFLICT_CODE)) throw err;
   }
