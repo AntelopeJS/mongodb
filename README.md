@@ -49,7 +49,6 @@ export default defineConfig({
       config: {
         url: "mongodb://localhost:27017/?replicaSet=rs0",
         database: "my-project",
-        options: { maxPoolSize: 10 },
       },
     },
   },
@@ -71,6 +70,8 @@ export default defineConfig({
 An external instance requires a non-empty `url` and `database`. It reads and writes the documents of the client's own collections and never changes their structure. See [External mode](docs/external-mode.md).
 
 Change feeds use MongoDB change streams, which need a replica set. A single-node replica set is enough in development. A feed of one instance also needs its collection to record change stream pre-images: the module creates its collections with them, and refuses `changes()` of one instance on a collection that has none, naming the `collMod` that enables them.
+
+A feed holds one connection of the driver's pool while it waits for the next change. When feeds hold every connection, every other query waits for one, for half a second or more. The pool holds 100 connections by default. When one process can keep that many feeds open, set `options.maxPoolSize` above the number of feeds plus the queries that run at once.
 
 ## Quick start
 
