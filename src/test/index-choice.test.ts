@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import type { Table } from "@antelopejs/interface-database";
+import { type Table, ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { GetCollection, GetDatabase } from "../connection";
@@ -21,6 +21,12 @@ interface Moment {
   at?: Date | Date[] | number | string | null;
 }
 
+interface Visit {
+  _id: string;
+  reading?: string;
+  place?: { reading?: string };
+}
+
 interface Tables {
   events: Reading;
   archive: Reading;
@@ -32,6 +38,8 @@ interface Tables {
   tuned: Reading;
   clock: Moment;
   mixed: Moment;
+  visited: Reading;
+  visits: Visit;
 }
 
 interface Work {
@@ -73,6 +81,8 @@ const schema = new Schema<Tables>(SCHEMA_ID, {
   tuned: table,
   clock: { fields: {}, indexes: { at: {} } },
   mixed: { fields: {}, indexes: { at: {} } },
+  visited: table,
+  visits: { fields: {}, indexes: {} },
 });
 
 function readings(count: number, owner: string): Reading[] {
@@ -97,7 +107,7 @@ function idsWithNote(rows: Reading[]): string[] {
   return ids(rows.filter((reading) => reading.note === NOTE));
 }
 
-type ReadingTable = Exclude<keyof Tables, "clock" | "mixed">;
+type ReadingTable = Exclude<keyof Tables, "clock" | "mixed" | "visits">;
 
 function Readings(name: ReadingTable, instance?: string): Table<Reading> {
   return schema.instance(instance).table(name);
@@ -348,6 +358,57 @@ describe("index choice of a search on a field that no index holds", () => {
 
     expect(ids(answer)).to.have.members(idsWithNote(own));
     expect(work.documents).to.equal(READINGS / NOTES);
+  });
+});
+
+describe("index choice of a join on a key that some rows lack", () => {
+  const NO_NOTE = "none";
+  const visits = () => schema.instance().table("visits").orderBy("_id");
+  const visited = () => schema.instance().table("visited");
+
+  before(async () => {
+    await visited().insert(own).run();
+    await schema
+      .instance()
+      .table("visits")
+      .insert([
+        { _id: "a", reading: own[7]._id, place: { reading: own[8]._id } },
+        { _id: "b" },
+        { _id: "c", place: {} },
+      ])
+      .run();
+  });
+
+  it("reads the joined rows alone in a map, whether the key is a field or nested", async () => {
+    const byField = visits().map((visit) =>
+      visited().get(visit.key("reading")).key("note", NO_NOTE),
+    );
+    const byNested = visits().map((visit) =>
+      visited().get(visit.key("place").key("reading")).key("note", NO_NOTE),
+    );
+    for (const [query, note] of [
+      [byField, own[7].note],
+      [byNested, own[8].note],
+    ] as const) {
+      const { answer, work } = await profile("visits", query);
+
+      expect(answer).to.deep.equal([note, NO_NOTE, NO_NOTE]);
+      expect(work.documents).to.be.at.most(2 * answer.length);
+    }
+  });
+
+  it("reads the joined rows alone in a filter", async () => {
+    const { answer, work } = await profile(
+      "visits",
+      visits().filter((visit) =>
+        ValueProxy.constant(NO_NOTE).eq(
+          visited().get(visit.key("reading")).key("note", NO_NOTE),
+        ),
+      ),
+    );
+
+    expect(ids(answer)).to.deep.equal(["b", "c"]);
+    expect(work.documents).to.be.at.most(6);
   });
 });
 

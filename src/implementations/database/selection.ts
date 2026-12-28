@@ -15,6 +15,7 @@ import { TimeLimit } from "./external-probe";
 import {
   type BsonDocument,
   type BsonValue,
+  JoinKey,
   RenderOutput,
 } from "./external-read";
 import { ExternalTarget } from "./external-selection";
@@ -301,7 +302,7 @@ export class SelectionQuery extends AggregationPipeline {
       this.matchRows((path) => ({ [path(PRIMARY_KEY)]: { $eq: key } }));
       return;
     }
-    const value = await DecodeValue(key, this.context);
+    const value = JoinKey(await DecodeValue(key, this.context));
     this.matchRows((path) => ({
       $expr: { $eq: [`$${path(PRIMARY_KEY)}`, value] },
     }));
