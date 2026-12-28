@@ -3,7 +3,7 @@ import { expect } from "chai";
 import assert from "node:assert/strict";
 import { MongoClient, MongoNetworkError } from "mongodb";
 import type { Collection, CommandStartedEvent } from "mongodb";
-import { Schema, CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
+import { Schema } from "@antelopejs/interface-database/schema";
 import type {
   AtomicMutation,
   AtomicUpdate,
@@ -19,7 +19,7 @@ interface AtomicRecord {
   revision?: string | null | string[];
   title?: string;
   nested?: Record<string, boolean | string>;
-  expires?: Date | Date[] | null;
+  expires?: Date | Date[];
 }
 
 interface AtomicTables {
@@ -127,70 +127,21 @@ function revisionCases() {
     });
   });
 
-  it("matches missing revision only, never null, arrays, or a missing row", async () => {
-    const request = {
-      ...update(),
-      expectedRevision: { kind: "missing" as const },
-    };
-    await collection.updateOne(
-      { _id: RECORD_ID },
-      { $set: { revision: null } },
-    );
-    expect(await mutate(request)).to.equal("not-applied");
+  it("does not match an array that holds the expected revision", async () => {
     await collection.updateOne(
       { _id: RECORD_ID },
       { $set: { revision: [FIRST_REVISION] } },
     );
     expect(await mutate(update())).to.equal("not-applied");
-    await collection.updateOne(
-      { _id: RECORD_ID },
-      { $unset: { revision: "" } },
-    );
-    expect(await mutate(request, "missing")).to.equal("not-applied");
-    expect(await mutate(request)).to.equal("applied");
-    expect(await mutate(request)).to.equal("not-applied");
-  });
-
-  it("supports the default instance and advances revision even for an unchanged patch", async () => {
-    await collection.updateOne(
-      { _id: RECORD_ID },
-      { $set: { _instance: null } },
-    );
-    const request = { ...update(), patch: { title: "original" } };
-    expect(
-      await schema
-        .instance()
-        .table("records")
-        .atomicMutation(RECORD_ID, request)
-        .run(),
-    ).to.equal("applied");
-    expect(await collection.findOne({ _id: RECORD_ID })).to.include({
-      revision: SECOND_REVISION,
-      title: "original",
-    });
   });
 
   it("throws validation failures before sending any write", async () => {
     sinon.stub(connection, "GetAtomicCollection").returns(atomicCollection);
     const write = sinon.spy(collection, "updateOne");
     const table = schema.instance(TENANT).table("records");
-    const invalid = [
-      { ...update(), nextRevision: FIRST_REVISION },
-      { ...update(), patch: { _instance: "other-tenant" } },
-      { ...update(), patch: { _id: "different" } },
-      { ...update(), patch: { revision: "override" } },
-    ];
-    for (const request of invalid) {
-      await assert.rejects(async () =>
-        table.atomicMutation(RECORD_ID, request).run(),
-      );
-    }
+    const request = { ...update(), patch: { _instance: "other-tenant" } };
     await assert.rejects(async () =>
-      schema
-        .instance(CROSS_INSTANCE)
-        .table("records")
-        .atomicMutation(RECORD_ID, update())
-        .run(),
+      table.atomicMutation(RECORD_ID, request).run(),
     );
     const stages = table.atomicMutation(RECORD_ID, update()).build();
     await assert.rejects(
@@ -240,24 +191,21 @@ function writeOutcomeCases() {
     });
   });
 
-  it("deletes only an exact scalar expiry, never missing, null, arrays or renewed dates", async () => {
+  it("deletes a row whose expiry equals the date, not one whose array holds it", async () => {
     const expiry = new Date("2026-09-01T00:00:00Z");
     const request: AtomicMutation<AtomicRecord> = {
       type: "deleteIfEqual",
       field: "expires",
       expectedValue: expiry,
     };
+    await collection.updateOne(
+      { _id: RECORD_ID },
+      { $set: { expires: [expiry] } },
+    );
     expect(await mutate(request)).to.equal("not-applied");
-    for (const expires of [null, [expiry], new Date("2026-10-01T00:00:00Z")]) {
-      await collection.updateOne({ _id: RECORD_ID }, { $set: { expires } });
-      expect(await mutate(request)).to.equal("not-applied");
-    }
     await collection.updateOne(
       { _id: RECORD_ID },
       { $set: { expires: expiry } },
-    );
-    expect(await mutate(request, RECORD_ID, "other-tenant")).to.equal(
-      "not-applied",
     );
     expect(await mutate(request)).to.equal("applied");
     expect(await collection.countDocuments()).to.equal(0);

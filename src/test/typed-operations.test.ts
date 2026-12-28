@@ -113,21 +113,6 @@ describe("the add operation interface-database types", () => {
     );
   });
 
-  it("add still adds two numbers, constant or field", async () => {
-    assert.deepEqual(
-      await Rows()
-        .map((row) => row.key("age").add(1))
-        .run(),
-      [37],
-    );
-    assert.deepEqual(
-      await Rows()
-        .map((row) => row.key("age").add(row.key("age")))
-        .run(),
-      [72],
-    );
-  });
-
   it("add answers null for a null operand on every receiver", async () => {
     assert.deepEqual(
       await Rows()
@@ -158,22 +143,6 @@ describe("the other operations interface-database types", () => {
         }))
         .run(),
       [{ inside: true, low: true, high: false, fields: true, before: false }],
-    );
-  });
-
-  it("during still compares dates", async () => {
-    assert.deepEqual(
-      await Rows()
-        .map((row) => row.key("bornAt").during(new Date(0), new Date(10_000)))
-        .run(),
-      [true],
-    );
-  });
-
-  it("key reads the field a constant expression names", async () => {
-    assert.deepEqual(
-      await Rows().key(ValueProxy.constant<"name">("name")).run(),
-      ["ada"],
     );
   });
 

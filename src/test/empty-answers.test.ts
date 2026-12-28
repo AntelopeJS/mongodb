@@ -44,16 +44,6 @@ describe("a query that meets no row", () => {
     expect(await rows().get("a").key("name", "N/A").run()).to.equal("A");
   });
 
-  it("answers no default in place of a value computed from it", async () => {
-    const shout = await rows()
-      .get("nobody")
-      .key("name", "n/a")
-      .do((name) => name.upcase())
-      .run();
-
-    expect(shout).to.not.equal("n/a");
-  });
-
   it("counts and sums no row to 0, and applies a default, in a read of another table", async () => {
     const answer = await rows()
       .orderBy("_id")

@@ -94,11 +94,12 @@ describe("add and sub on a date", () => {
       await Rows()
         .map((row) => ({
           add: row.key("age").add(1),
+          addField: row.key("age").add(row.key("age")),
           subConstant: row.key("age").sub(1),
           subField: row.key("age").sub(row.key("age")),
         }))
         .run(),
-      [{ add: AGE + 1, subConstant: AGE - 1, subField: 0 }],
+      [{ add: AGE + 1, addField: 2 * AGE, subConstant: AGE - 1, subField: 0 }],
     );
   });
 });

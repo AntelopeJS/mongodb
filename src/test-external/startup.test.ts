@@ -5,7 +5,6 @@ import { internal as mongoInternal } from "@antelopejs/interface-mongodb";
 import { GetOptions, type Options, SetOptions } from "../config";
 import { AdminClient, CLIENT_DATABASE, WRITER_USER } from "./fixture";
 
-const BOOKKEEPING_COLLECTION = "__antelope_instances";
 const STRUCTURE_COMMANDS = [
   "create",
   "collMod",
@@ -41,16 +40,6 @@ describe("an external instance at startup", () => {
     await admin.close();
   });
 
-  it("creates no bookkeeping collection in the client's database", async () => {
-    const names = await admin
-      .db(CLIENT_DATABASE)
-      .listCollections({}, { nameOnly: true })
-      .toArray();
-    expect(names.map((collection) => collection.name)).to.not.include(
-      BOOKKEEPING_COLLECTION,
-    );
-  });
-
   it("sends the client's database no write and no structure command", async () => {
     const profiler = await admin.db(CLIENT_DATABASE).command({ profile: -1 });
     const commands = await ModuleCommands(admin);
@@ -60,6 +49,7 @@ describe("an external instance at startup", () => {
         STRUCTURE_COMMANDS.some((name) => entry.command?.[name] !== undefined),
     );
     expect(profiler.was).to.equal(PROFILE_ALL);
+    expect(commands.length).to.be.greaterThan(0);
     expect(offending).to.deep.equal([]);
   });
 

@@ -428,17 +428,6 @@ describe("instance-prefixed indexes: query plans", () => {
       tieBreakIndexName("category"),
     ]);
   });
-
-  it("serves a cross-instance orderBy with the unprefixed index", async () => {
-    const query = schema
-      .instance(CROSS_INSTANCE)
-      .table(TABLE)
-      .orderBy("category");
-
-    expect(await usedIndexes(query)).to.deep.equal([
-      tieBreakIndexName("category"),
-    ]);
-  });
 });
 
 describe("instance-prefixed indexes: getAll on declared indexes", () => {

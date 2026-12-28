@@ -95,8 +95,10 @@ posixDescribe("probing a socket file named as a host", function () {
       "socket that never answers": encodeURIComponent(at("silent.sock")),
       "beside a closed port": `127.0.0.1:${closedPort},${encodeURIComponent(at("missing.sock"))}`,
     };
-    for (const [kind, host] of Object.entries(hosts)) {
-      expect(await Probe(host), kind).to.deep.equal(NO_SERVER);
-    }
+    await Promise.all(
+      Object.entries(hosts).map(async ([kind, host]) => {
+        expect(await Probe(host), kind).to.deep.equal(NO_SERVER);
+      }),
+    );
   });
 });
