@@ -2,7 +2,7 @@ import type { Collection, Document } from "mongodb";
 
 import type { BsonDocument } from "./external-read";
 import { ID_HINT } from "./index-hints";
-import { PRIMARY_KEY } from "./utils";
+import { IsReplacement, PRIMARY_KEY } from "./utils";
 
 /** The `_id`s one write names, few enough to keep its filter under the 16 MB a command holds. */
 const IDS_PER_WRITE = 10_000;
@@ -111,7 +111,8 @@ export async function ReplaceRows(
   replacement: Document,
 ): Promise<number> {
   const { _id: id, ...fields }: { _id?: unknown } = replacement;
-  if (id !== undefined) {
+  const isReplacement = IsReplacement(fields);
+  if (id !== undefined && isReplacement) {
     const [target] = await WriteTargets(collection, {
       ...selected,
       pipeline: [...selected.pipeline, { $match: { _id: { $eq: id } } }],

@@ -55,6 +55,7 @@ import {
   collectionName,
   DecodingContext,
   INSTANCE_FIELD,
+  IsReplacement,
   PRIMARY_KEY,
   StageId,
 } from "./utils";
@@ -189,13 +190,17 @@ export class SelectionQuery extends AggregationPipeline {
           upsert: true,
         },
       }),
-      replace: (doc: Document): AnyBulkWriteOperation => ({
-        replaceOne: {
-          filter: identityFilter(doc),
-          replacement: doc,
-          upsert: true,
-        },
-      }),
+      replace: (doc: Document): AnyBulkWriteOperation => {
+        const target = { filter: identityFilter(doc), upsert: true };
+        return IsReplacement(doc)
+          ? { replaceOne: { ...target, replacement: doc } }
+          : {
+              updateOne: {
+                ...target,
+                update: [{ $replaceWith: { $literal: doc } }],
+              },
+            };
+      },
     };
     await UpsertAll(collection, documents, CONFLICT_OPERATIONS[conflictMode]);
     const ids: unknown[] = [];

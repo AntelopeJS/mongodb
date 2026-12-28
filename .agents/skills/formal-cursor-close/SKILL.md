@@ -1,6 +1,6 @@
 ---
 name: formal-cursor-close
-description: Exhaustive interleaving check, with a step scheduler, of closing a query cursor at every step of its life in @antelopejs/mongodb (ReadCursor and CloseCursor in src/implementations/database/query.ts, nextRow, firstRow, KillServerCursor and closeCursor in pipeline-core.ts): before or during the first aggregate, during a getMore, while a change stream waits. Use when a change touches those functions, or needs proof that a closed cursor leaves no server cursor open and no read runs after the close.
+description: Exhaustive interleaving check, with a step scheduler, of closing a query cursor at every step of its life in @antelopejs/mongodb (ReadCursor and CloseCursor in src/implementations/database/query.ts, nextRow, firstRow and closeCursor in pipeline-core.ts, KillServerCursor in held-rows.ts): before or during the first aggregate, during a getMore, while a change stream waits. Use when a change touches those functions, or needs proof that a closed cursor leaves no server cursor open and no read runs after the close.
 ---
 
 # Formal check: closing a cursor during its read
@@ -78,7 +78,7 @@ The fake models those answers and a `getMore` that reaches a killed cursor as `C
 | Part of the check | Code |
 | --- | --- |
 | read | `ReadCursor` and `openQuery` (implementations/database/query.ts:99-147), `readCursor`, `nextRow` and `firstRow` (implementations/database/pipeline-core.ts:172-223) |
-| close | `CloseCursor` (implementations/database/query.ts:149-153), `closeCursor` and `KillServerCursor` (implementations/database/pipeline-core.ts:44-55, 225-230) |
+| close | `CloseCursor` (implementations/database/query.ts:149-153), `closeCursor` (implementations/database/pipeline-core.ts), `KillServerCursor` (implementations/database/held-rows.ts) |
 | pre-images | `RequirePreImages` (implementations/database/instance-scope.ts:63) |
 | driver | `Connect` and `GetCollection` (connection.ts) over `fake-driver.ts` |
 | schema barrier | `StartSchemaInitialization` and `SchemaInitialized` (schema-initialization.ts) |

@@ -17,8 +17,13 @@ import {
   type Value,
 } from "@antelopejs/interface-database/common";
 
-import type { Document } from "mongodb";
-
+import {
+  DuringBound,
+  IsDate,
+  IsFiniteNumber,
+  MILLISECONDS_PER_SECOND,
+  SecondsOnDate,
+} from "./date-operands";
 import {
   type ArgumentProvider,
   type DecodedOperand,
@@ -36,8 +41,6 @@ import {
 
 const FIELD_PATH_PREFIX = "$";
 const DEFAULT_SEPARATOR = " ";
-const MAX_DATE_MILLISECONDS = 8.64e15;
-const MILLISECONDS_PER_SECOND = 1000;
 /** The largest count `$slice` takes, a 32-bit integer. */
 export const MAX_SLICE_COUNT = 2 ** 31 - 1;
 
@@ -102,59 +105,9 @@ function CondenseValue(
   };
 }
 
-function IsDate(value: DecodedOperand): Document {
-  return { $eq: [{ $type: value }, "date"] };
-}
-
-function IsFiniteNumber(value: DecodedOperand): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
-/**
- * A number operand of `add` or `sub` in the unit `$add` and `$subtract` read on `receiver`: the
- * contract gives seconds on a date, which the server reads as milliseconds, and the number as sent
- * on any other receiver. A constant is scaled here, so the server never multiplies a constant it
- * could evaluate ahead of the `$cond`.
- */
-function SecondsOnDate(receiver: DecodedOperand, operand: DecodedOperand) {
-  if (IsFiniteNumber(operand)) {
-    return {
-      $cond: [IsDate(receiver), operand * MILLISECONDS_PER_SECOND, operand],
-    };
-  }
-  return {
-    $multiply: [
-      operand,
-      { $cond: [IsDate(receiver), MILLISECONDS_PER_SECOND, 1] },
-    ],
-  };
-}
-
-/**
- * A bound of `during`. On a date, a number is milliseconds since the UNIX epoch, as `new Date(n)`
- * reads it. Every other receiver or bound compares as sent.
- *
- * `$add` holds only a number `new Date` can read: the server evaluates it ahead of the `$cond` when
- * the bound is a constant, and refuses the whole pipeline on anything else.
- */
-function DuringBound(receiverIsDate: Document, bound: DecodedOperand) {
-  if (bound instanceof Date) {
-    return bound;
-  }
-  const readable = {
-    $and: [
-      { $isNumber: [bound] },
-      { $gte: [bound, -MAX_DATE_MILLISECONDS] },
-      { $lte: [bound, MAX_DATE_MILLISECONDS] },
-    ],
-  };
-  return {
-    $cond: [
-      { $and: [receiverIsDate, readable] },
-      { $add: [new Date(0), { $cond: [readable, bound, 0] }] },
-      bound,
-    ],
-  };
+/** `value` as the one operand of an operator, which takes a bare list for its operands. */
+function OnlyOperand(value: DecodedOperand): DecodedOperand {
+  return Array.isArray(value) ? [value] : value;
 }
 
 class Expression {
@@ -181,7 +134,7 @@ class Expression {
         this.value = {
           [callback]:
             stage.args.length === 0
-              ? this.value
+              ? OnlyOperand(this.value)
               : [
                   this.value,
                   ...(await Promise.all(
@@ -224,8 +177,17 @@ class Expression {
   stage_and = "$and";
   stage_or = "$or";
   stage_not = "$not";
-  stage_eq = "$eq";
-  stage_ne = "$ne";
+  /** A null and a missing field have no value, so both equal `undefined`. */
+  stage_eq(operand: DecodedOperand) {
+    return operand === undefined
+      ? { $lte: [this.value, null] }
+      : { $eq: [this.value, operand] };
+  }
+  stage_ne(operand: DecodedOperand) {
+    return operand === undefined
+      ? { $gt: [this.value, null] }
+      : { $ne: [this.value, operand] };
+  }
   stage_add(...operands: DecodedOperand[]) {
     if (operands.length === 0) {
       return { $add: [this.value] };
@@ -428,7 +390,7 @@ class Expression {
     };
   }
   stage_arr_empty() {
-    return { $eq: [0, { $size: this.value }] };
+    return { $eq: [0, { $size: OnlyOperand(this.value) }] };
   }
   stage_arr_count = "$size";
   stage_arr_sum = "$sum";
@@ -527,6 +489,15 @@ export function IsConstantValue(value: QueryValue): boolean {
     return Object.values(value).every(IsConstantValue);
   }
   return true;
+}
+
+/** The plain data `value` stands for, itself or as a constant proxy, undefined when a row decides it. */
+export function ConstantOf(value: QueryValue): QueryValue {
+  const [stage, ...others] = IsValueProxy(value) ? value.build() : [];
+  const isConstant =
+    stage && others.length === 0 && IsQueryStage(stage, "constant");
+  const constant = isConstant ? stage.args[0] : value;
+  return IsConstantValue(constant) ? constant : undefined;
 }
 
 /**
