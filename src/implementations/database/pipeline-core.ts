@@ -26,7 +26,7 @@ import { type DecodingContext, PRIMARY_KEY } from "./utils";
 import { DecodeFunction, DecodeValue } from "./expression";
 
 /** MongoDB reads no row for the empty `$in`, and every row for the false `$expr` alone. */
-const NO_ROWS_FILTER = { [PRIMARY_KEY]: { $in: [] }, $expr: false };
+export const NO_ROWS_FILTER = { [PRIMARY_KEY]: { $in: [] }, $expr: false };
 
 const DOCUMENT_AFTER = "fullDocument";
 const DOCUMENT_BEFORE = "fullDocumentBeforeChange";

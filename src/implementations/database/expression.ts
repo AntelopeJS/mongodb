@@ -39,7 +39,7 @@ const DEFAULT_SEPARATOR = " ";
 const MAX_DATE_MILLISECONDS = 8.64e15;
 const MILLISECONDS_PER_SECOND = 1000;
 /** The largest count `$slice` takes, a 32-bit integer. */
-const MAX_SLICE_COUNT = 2 ** 31 - 1;
+export const MAX_SLICE_COUNT = 2 ** 31 - 1;
 
 type ValueDecoder = (
   value: QueryValue,
