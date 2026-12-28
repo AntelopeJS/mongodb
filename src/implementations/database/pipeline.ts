@@ -9,7 +9,11 @@ import {
 
 import { GetIndex } from "./schema";
 import { ArrayLookup, ArrayQueryLookup } from "./array-lookup";
-import { MatchStoredRows, NestedStages } from "./index-hints";
+import {
+  MatchAnsweredRows,
+  MatchStoredRows,
+  NestedStages,
+} from "./index-hints";
 import { type GroupMapperField, SplitGroupFields } from "./group-field";
 import {
   type ArgumentProvider,
@@ -17,7 +21,6 @@ import {
   type DecodingContext,
   DefaultExpression,
   hasKey,
-  HasValue,
   isCallable,
   isString,
   ReadField,
@@ -407,7 +410,11 @@ export class AggregationPipeline extends PipelineCore {
     this.pipeline.push(
       ...(rightStream.selectsStoredRows()
         ? this.matchStoredRows(rightStream, localField, otherKey, tmp)
-        : this.matchAnsweredRows(rightStream, localField, otherKey, tmp)),
+        : MatchAnsweredRows(rightStream, {
+            localField,
+            foreignField: rightStream.getField(otherKey),
+            as: tmp,
+          })),
       {
         $addFields: {
           [localField]: {
@@ -442,32 +449,6 @@ export class AggregationPipeline extends PipelineCore {
     as: string,
   ): Document[] {
     return MatchStoredRows(right, { localField, foreignField, as });
-  }
-
-  /** The stages that write to `as` the rows `right` answers whose key the local one names. */
-  private matchAnsweredRows(
-    right: AggregationPipeline,
-    localField: string,
-    otherKey: string,
-    as: string,
-  ): Document[] {
-    const keys = Temporary("keys");
-    const local = `$${localField}`;
-    const key = right.getField(otherKey);
-    return [
-      {
-        $lookup: {
-          from: right.collection,
-          let: { [keys]: { $cond: [{ $isArray: local }, local, [local]] } },
-          pipeline: [
-            ...right.pipeline,
-            HasValue(key),
-            { $match: { $expr: { $in: [`$${key}`, `$$${keys}`] } } },
-          ],
-          as,
-        },
-      },
-    ];
   }
 
   protected async stage_group(stage: QueryStage<"group">) {

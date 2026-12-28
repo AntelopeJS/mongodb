@@ -10,6 +10,7 @@ import {
   isDocument,
   NamesField,
   PRIMARY_KEY,
+  Temporary,
 } from "./utils";
 
 /**
@@ -129,6 +130,29 @@ export function MatchStoredRows(
           },
         },
       ];
+}
+
+/** The stages that write to `as` the rows `right` answers whose key the local one names. */
+export function MatchAnsweredRows(
+  right: Pick<NestedQuery, "pipeline"> & { collection: string },
+  { localField, foreignField, as }: LookupFields,
+): Document[] {
+  const keys = Temporary("keys");
+  const local = `$${localField}`;
+  return [
+    {
+      $lookup: {
+        from: right.collection,
+        let: { [keys]: { $cond: [{ $isArray: local }, local, [local]] } },
+        pipeline: [
+          ...right.pipeline,
+          HasValue(foreignField),
+          { $match: { $expr: { $in: [`$${foreignField}`, `$$${keys}`] } } },
+        ],
+        as,
+      },
+    },
+  ];
 }
 
 /** Reads the collection as it is stored, through no index. */

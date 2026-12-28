@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import type { AnyBulkWriteOperation, Collection, Document } from "mongodb";
+import type { Collection, Document } from "mongodb";
 import { v4 as uuidv4 } from "uuid";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 import {
@@ -56,7 +56,6 @@ import {
   collectionName,
   DecodingContext,
   INSTANCE_FIELD,
-  IsReplacement,
   PRIMARY_KEY,
   StageId,
 } from "./utils";
@@ -64,12 +63,6 @@ import {
 const SINGLE_FIELD = 1;
 const SINGLE_KEY = 1;
 const NO_KEYS_FILTER = { _id: { $in: [] } };
-
-function identityFilter(doc: Document): Document {
-  const id: unknown = doc._id;
-  const instance: unknown = doc[INSTANCE_FIELD];
-  return { _id: id, [INSTANCE_FIELD]: instance };
-}
 
 export class SelectionQuery extends AggregationPipeline {
   private _newValue!: Document | Document[];
@@ -160,7 +153,12 @@ export class SelectionQuery extends AggregationPipeline {
       const res = await collection.insertMany(documents);
       return Object.values(res.insertedIds);
     }
-    return this.insertWithConflict(collection, documents, conflictMode);
+    await UpsertAll(collection, documents, conflictMode);
+    const ids: unknown[] = [];
+    for (const document of documents) {
+      ids.push(document._id);
+    }
+    return ids;
   }
 
   private prepareInsertDocuments() {
@@ -170,45 +168,6 @@ export class SelectionQuery extends AggregationPipeline {
       const id: unknown = document._id;
       return { ...document, _id: id ?? uuidv4(), [INSTANCE_FIELD]: instanceId };
     });
-  }
-
-  private async insertWithConflict(
-    collection: Collection,
-    documents: Document[],
-    conflictMode: "update" | "replace",
-  ) {
-    const CONFLICT_OPERATIONS = {
-      update: (doc: Document): AnyBulkWriteOperation => ({
-        updateOne: {
-          filter: identityFilter(doc),
-          update: [
-            {
-              $replaceWith: {
-                $mergeObjects: ["$$ROOT", { $literal: doc }],
-              },
-            },
-          ],
-          upsert: true,
-        },
-      }),
-      replace: (doc: Document): AnyBulkWriteOperation => {
-        const target = { filter: identityFilter(doc), upsert: true };
-        return IsReplacement(doc)
-          ? { replaceOne: { ...target, replacement: doc } }
-          : {
-              updateOne: {
-                ...target,
-                update: [{ $replaceWith: { $literal: doc } }],
-              },
-            };
-      },
-    };
-    await UpsertAll(collection, documents, CONFLICT_OPERATIONS[conflictMode]);
-    const ids: unknown[] = [];
-    for (const doc of documents) {
-      ids.push(doc._id);
-    }
-    return ids;
   }
 
   private async update() {
