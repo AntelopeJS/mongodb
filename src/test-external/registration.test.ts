@@ -1,7 +1,7 @@
 import sinon from "sinon";
 import { expect } from "chai";
 import { randomUUID } from "node:crypto";
-import type { Document, MongoClient } from "mongodb";
+import type { CommandStartedEvent, Document, MongoClient } from "mongodb";
 import { Logging } from "@antelopejs/interface-core/logging";
 import {
   CROSS_INSTANCE,
@@ -9,6 +9,7 @@ import {
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
+import { GetDatabase } from "../connection";
 import { Schemas } from "../implementations/database/schema";
 import { AdminClient, CLIENT_DATABASE, WRITER_USER } from "./fixture";
 
@@ -202,6 +203,35 @@ describe("registration of an external schema", () => {
     expect(entries.length).to.be.greaterThan(0);
     expect(offending).to.deep.equal([]);
     expect(await Structure(admin)).to.deep.equal(before);
+  });
+});
+
+describe("what the registration of an external schema sends", () => {
+  after(() => {
+    registered.forEach((schemaId) => Schemas.unregister(schemaId));
+  });
+
+  it("lists the collections of a schema in one command, not one per table", async () => {
+    const tables = ["customers", "products", "orders"];
+    const { client } = await GetDatabase();
+    const filters: unknown[] = [];
+    const started = (event: CommandStartedEvent) => {
+      if (event.commandName === "listCollections") {
+        filters.push(event.command.filter);
+      }
+    };
+    client.on("commandStarted", started);
+    try {
+      const schema = Register(
+        Object.fromEntries(
+          tables.map((table) => [table, { fields: {}, indexes: {} }]),
+        ),
+      );
+      await Count(schema, "customers");
+    } finally {
+      client.off("commandStarted", started);
+    }
+    expect(filters).to.deep.equal([{ name: { $in: tables } }]);
   });
 });
 
