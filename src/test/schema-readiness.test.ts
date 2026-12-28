@@ -235,9 +235,12 @@ describe("schema readiness", () => {
     const collection = collectionName(schema.id, TABLE);
     const reads: string[] = [];
     const onCommand = (event: CommandStartedEvent) => {
+      const isIndexListing =
+        event.command.pipeline?.[0]?.$listCatalog !== undefined;
       if (
         Object.hasOwn(event.command, event.commandName) &&
-        event.command[event.commandName] === collection
+        event.command[event.commandName] === collection &&
+        !isIndexListing
       )
         reads.push(event.commandName);
     };
