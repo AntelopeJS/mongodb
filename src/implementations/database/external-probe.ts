@@ -242,15 +242,22 @@ async function ReadFacts(
   const kind = KindOf(info);
   const collection = db.collection(info.name);
   const keyed = kind === "collection";
-  const indexes = kind === "view" ? [] : await collection.indexes();
+  const reads = [
+    kind === "view" ? Promise.resolve([]) : collection.indexes(),
+    keyed ? ReadEnd(collection, ASCENDING) : Promise.resolve(undefined),
+    keyed ? ReadEnd(collection, DESCENDING) : Promise.resolve(undefined),
+    ReadSample(collection),
+  ] as const;
+  await Promise.allSettled(reads);
+  const [indexes, first, last, sample] = await Promise.all(reads);
   return {
     name: info.name,
     kind,
     validator: ValidatorOf(info),
     indexes: indexes.map((index) => Object.keys(index.key)),
     sortKeys: indexes.map(SortKey),
-    ends: keyed ? await ReadEnds(collection) : undefined,
-    sample: await ReadSample(collection),
+    ends: first && last ? [first, last] : undefined,
+    sample,
   };
 }
 
