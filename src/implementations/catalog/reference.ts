@@ -7,6 +7,7 @@ import type { Document } from "mongodb";
 
 import type { KeyClass } from "../database/external-descriptor";
 import { type BsonValue, KeyValues } from "../database/external-read";
+import { isString } from "../database/utils";
 import { type Located, Locate, SelectColumns } from "./locate";
 import { Measured, ValueOf } from "./measures";
 import { TextOf } from "./text";
@@ -41,6 +42,11 @@ function TargetKey(to: Located, column: string): KeyClass | undefined {
   return column === ID_FIELD ? to.key : undefined;
 }
 
+/** The text a value compares by. A string stays apart from the id or the number it spells. */
+function ComparedText(value: Document[keyof Document]): string | undefined {
+  return isString(value) ? JSON.stringify(value) : TextOf(value);
+}
+
 async function FoundTexts(
   to: Located,
   column: string,
@@ -56,7 +62,9 @@ async function FoundTexts(
   return measured.status === "ok"
     ? {
         status: "ok",
-        value: new Set(measured.value.flatMap((row) => TextOf(row._id) ?? [])),
+        value: new Set(
+          measured.value.flatMap((row) => ComparedText(row._id) ?? []),
+        ),
       }
     : measured;
 }
@@ -88,19 +96,21 @@ export async function CheckColumnReference(
       : grouped;
   }
   const key = TargetKey(to, check.to.column);
-  const texts = values.map((row) => TextOf(row._id) ?? "");
-  const found = await FoundTexts(
-    to,
-    check.to.column,
-    values.flatMap((row, index) => Candidates(texts[index], row._id, key)),
+  const candidates = values.map((row) =>
+    Candidates(TextOf(row._id) ?? "", row._id, key),
   );
+  const found = await FoundTexts(to, check.to.column, candidates.flat());
   const foundTexts = ValueOf(found);
   if (found.status !== "ok" || !foundTexts) {
     return found.status === "ok" ? { status: "error", code: "empty" } : found;
   }
   const checkedRows = values.reduce((total, row) => total + row.rows, 0);
   const foundRows = values
-    .filter((_, index) => foundTexts.has(texts[index]))
+    .filter((row, index) =>
+      [TextOf(row._id), ...candidates[index].map(ComparedText)].some(
+        (text) => text !== undefined && foundTexts.has(text),
+      ),
+    )
     .reduce((total, row) => total + row.rows, 0);
   return {
     status: "ok",
