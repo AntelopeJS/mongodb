@@ -32,14 +32,12 @@ async function InitializeExternalSchema(
 
 export const Schemas = {
   register(schemaId: string, schema: SchemaDefinition) {
-    const didStart = StartSchemaInitialization(schemaId, (signal) =>
+    existingSchemas.set(schemaId, schema);
+    StartSchemaInitialization(schemaId, (signal) =>
       IsExternal()
         ? InitializeExternalSchema(schemaId, schema, signal)
         : InitializeSchema(schemaId, schema, signal),
     );
-    if (didStart) {
-      existingSchemas.set(schemaId, schema);
-    }
   },
   unregister(schemaId: string) {
     CancelSchemaInitialization(schemaId);

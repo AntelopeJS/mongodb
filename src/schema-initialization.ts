@@ -49,15 +49,13 @@ export function PreventSchemaInitializations(): void {
  * Starts the initialization of a schema, superseding the one under way. The
  * new build starts once the superseded attempt has settled, so two builds
  * never run on the same collection at once: a stale snapshot of the indexes
- * would otherwise drop or recreate indexes the new build just made.
+ * would otherwise drop or recreate indexes the new build just made. While the
+ * module is stopped, the initialization is halted until the next start.
  */
 export function StartSchemaInitialization(
   schemaId: string,
   initialize: SchemaInitialization,
-): boolean {
-  if (!isAcceptingInitializations) {
-    return false;
-  }
+): void {
   CancelSchemaInitialization(schemaId);
   const task: InitializationTask = {
     schemaId,
@@ -66,8 +64,11 @@ export function StartSchemaInitialization(
     readiness: pendingReadiness(),
   };
   incompleteTasks.set(schemaId, task);
-  runAttempt(task);
-  return true;
+  if (isAcceptingInitializations) {
+    runAttempt(task);
+  } else {
+    haltTask(task);
+  }
 }
 
 export function CancelSchemaInitialization(schemaId: string): void {
