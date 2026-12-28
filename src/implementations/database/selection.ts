@@ -197,8 +197,7 @@ export class SelectionQuery extends AggregationPipeline {
         },
       }),
     };
-    const operations = documents.map(CONFLICT_OPERATIONS[conflictMode]);
-    await UpsertAll(collection, operations);
+    await UpsertAll(collection, documents, CONFLICT_OPERATIONS[conflictMode]);
     const ids: unknown[] = [];
     for (const doc of documents) {
       ids.push(doc._id);

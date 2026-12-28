@@ -1,13 +1,13 @@
 ---
 name: formal-conflict-insert-race
-description: Exhaustive interleaving check, with fast-check and a step scheduler, of concurrent conflict inserts (insert with conflict "update" or "replace") racing on one _id in @antelopejs/mongodb: ordered bulk upserts of several writers, deletes of the writers' rows, and another instance inserting the same _id. Use when a change touches UpsertAll in src/implementations/database/conflict-upsert.ts, PrimaryKeyDuplicateAt in indexes.ts, insertWithConflict or identityFilter in selection.ts, or needs proof that a conflict insert resolves and applies unless another instance holds its _id.
+description: Exhaustive interleaving check, with fast-check and a step scheduler, of concurrent conflict inserts (insert with conflict "update" or "replace") racing on one _id in @antelopejs/mongodb: ordered bulk upserts of several writers, deletes of the writers' rows, and another instance inserting the same _id. Use when a change touches InsertUntilHeld or UpsertAll in src/implementations/database/conflict-upsert.ts, PrimaryKeyDuplicateAt in indexes.ts, insertWithConflict or identityFilter in selection.ts, or needs proof that a conflict insert resolves and applies unless another instance holds its _id.
 ---
 
 # Formal check: conflict inserts racing on one `_id`
 
-An owned instance upserts a conflict insert with the filter `{ _id, _instance }`. MongoDB retries a duplicate-key upsert on the server only when the filter covers the key of the unique index that refused it, which is `_id` alone, so a writer that loses a race for a new `_id` gets E11000 (#135). `UpsertAll` runs the ordered upserts and, when operation `k` is refused on `_id_`, resumes the batch from `k`; an operation refused twice in a row throws. The filter keeps `_instance` so a row another instance holds is never overwritten. A break here makes callers see `DuplicateKeyError` for rows nobody holds, loses a writer's update, or overwrites another instance's row.
+An owned instance upserts a conflict insert with the filter `{ _id, _instance }`. MongoDB retries a duplicate-key upsert on the server only when the filter covers the key of the unique index that refused it, which is `_id` alone, so a writer that loses a race for a new `_id` gets E11000 (#135). `UpsertAll` runs the ordered upserts and, when operation `k` is refused on `_id_`, resumes the batch from `k`; an operation refused twice in a row throws. A batch of 100 rows or more first goes through `InsertUntilHeld`, which sends plain inserts in order up to the first `_id` a row holds; `UpsertAll` takes the rest from there. The filter keeps `_instance` so a row another instance holds is never overwritten. A break here makes callers see `DuplicateKeyError` for rows nobody holds, loses a writer's update, or overwrites another instance's row.
 
-The check runs the real `RunQuery` and `UpsertAll` of `src/`, compiled with this folder, against `fake-collection.ts`, an in-memory collection that answers the `bulkWrite` of ordered upserts as mongod 8.0.8 does. An upsert is two steps: it looks for a row of its filter, then writes. A write that found none inserts, and meets E11000 when any row holds the `_id` by then. A write that found its row updates it, or inserts when a delete took the row in between. fast-check draws the scenarios with a fixed seed, and the explorer of `formal-query-index-rebuild` (`../formal-query-index-rebuild/explore.ts`) runs each scenario under every order of its steps, up to a bound.
+The check runs the real `RunQuery`, `InsertUntilHeld` and `UpsertAll` of `src/`, compiled with this folder, against `fake-collection.ts`, an in-memory collection that answers an ordered `insertMany` and the `bulkWrite` of ordered upserts as mongod 8.0.8 does. A plain insert is one step. An upsert is two steps: it looks for a row of its filter, then writes. A write that found none inserts, and meets E11000 when any row holds the `_id` by then. A write that found its row updates it, or inserts when a delete took the row in between. fast-check draws the scenarios with a fixed seed, and the explorer of `formal-query-index-rebuild` (`../formal-query-index-rebuild/explore.ts`) runs each scenario under every order of its steps, up to a bound.
 
 - `check.mjs` compiles this folder and the `src/` files it imports into a scratch folder with the repository's `tsc`, runs `check.ts` there, and deletes the folder.
 - `check.ts` runs a scenario: it starts every writer, the deleter and the other instance at once and judges each order by the rules.
@@ -43,7 +43,7 @@ Run `--full` when a change touches a file under "Coverage record" or this folder
 
 ## The rules
 
-A scenario is 1 to 3 writers that each insert one to three of the ids `a`, `b` and `c` as one batch (five operations at most), with `update` or `replace`; a deleter that removes up to two rows of the writers' instance; another instance that inserts up to one row under an id; and up to one row of the writers' instance that exists at the start. Each writer sets its own boolean field.
+A scenario is 1 to 3 writers that each insert one to three of the ids `a`, `b` and `c` as one batch (five operations at most), with `update` or `replace`, in half of the scenarios followed by 100 filler rows of its own that take no step, so the batch starts with plain inserts; a deleter that removes up to two rows of the writers' instance; another instance that inserts up to one row under an id; and up to one row of the writers' instance that exists at the start. Each writer sets its own boolean field.
 
 | Rule | Plain sentence | Harm when it breaks | Today |
 | --- | --- | --- | --- |
@@ -66,7 +66,7 @@ Neither finding is filed as an issue yet.
 
 What the check treats as one step is the lookup of an upsert, the write of an upsert, the removal by the deleter, or the insert by the other instance. mongod runs each command atomically, and a single upsert runs its lookup and write as one unit when the row exists, so the check models only the gap that matters: a lookup that finds none, then an insert that meets a row that arrived in between. The check leaves out what happens inside one document write.
 
-The fake answers like mongod 8.0.8 only for `bulkWrite` of `updateOne` and `replaceOne` upserts with the filter `{ _id, _instance }`: it never retries a duplicate key on the server, stops an ordered batch at the first refused operation, and reports the refused operation's position in the batch it received, as the driver does. Any other operation or filter stops the check with exit 2. A counterexample that needs another answer from the server is a modeling error until a replay shows mongod gives it.
+The fake answers like mongod 8.0.8 only for an ordered `insertMany`, and for `bulkWrite` of `updateOne` and `replaceOne` upserts with the filter `{ _id, _instance }`: it never retries a duplicate key on the server, stops an ordered batch at the first refused operation, and reports the refused operation's position in the batch it received, as the driver does. Any other operation or filter stops the check with exit 2. A counterexample that needs another answer from the server is a modeling error until a replay shows mongod gives it.
 
 Replay a counterexample on `dist/`, built by `pnpm run build`, against a real mongod, and assert only what a caller sees: which writers reject and with what, and the rows left. If the replay does not reproduce it, treat the check as wrong until you show it is not.
 
@@ -82,7 +82,8 @@ Replay a counterexample on `dist/`, built by `pnpm run build`, against a real mo
 | Part of the check | Code |
 | --- | --- |
 | conflict insert | `insertWithConflict` and `identityFilter` (implementations/database/selection.ts:69, 197-230), `RunQuery` (implementations/database/query.ts) |
-| resume | `UpsertAll` (implementations/database/conflict-upsert.ts:15-37), `PrimaryKeyDuplicateAt` (implementations/database/indexes.ts:91) |
+| plain inserts | `InsertUntilHeld` (implementations/database/conflict-upsert.ts) |
+| resume | `UpsertAll` (implementations/database/conflict-upsert.ts), `PrimaryKeyDuplicateAt` (implementations/database/indexes.ts:91) |
 | driver | `Connect` and `GetCollection` (connection.ts) over `fake-collection.ts` |
 | order of the steps | `exploreOrders` (.agents/skills/formal-query-index-rebuild/explore.ts) |
 
@@ -109,3 +110,5 @@ Each scratch change was applied to `src/` at the sync commit. Every run exited 1
 | `UpsertAll` reads the driver's slice-relative error index as an absolute one | `BROKEN AppliedOnce` |
 | `UpsertAll` resumes from the first operation instead of operation `k`, the single rerun of #135's first commit | `BROKEN AppliedOnce` |
 | `UpsertAll` drops the test of a second refusal, so a held `_id` retries for ever | `BROKEN DuplicateOnlyForForeignId` (a writer exceeds 200 steps) |
+| `InsertUntilHeld` answers the position after the refused row | `BROKEN ConflictInsertsApply` |
+| `InsertUntilHeld` answers 0 after a refused row, so the rows before it are written again | `BROKEN AppliedOnce` |
