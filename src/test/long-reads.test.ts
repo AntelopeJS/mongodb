@@ -39,8 +39,11 @@ async function longestPause(read: () => Promise<void>): Promise<number> {
       }
     };
     beat();
-    await read();
-    isReading = false;
+    try {
+      await read();
+    } finally {
+      isReading = false;
+    }
     beat();
     pauses.push(longest);
   }

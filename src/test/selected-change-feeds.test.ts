@@ -14,6 +14,8 @@ type Event = [type: string, before: unknown, after: unknown];
 
 const INSTANCE = "selected-change-feeds-tenant";
 const RETRY_MS = 200;
+/** The writes that wait for a feed to open, half the time a test has. */
+const PROBES = 25;
 const LAST = 999;
 
 const schema = new Schema<{ rows: Row }>("selected-change-feeds", {
@@ -53,8 +55,10 @@ async function eventsOf(
     const opened = next().finally(() => {
       isOpen = true;
     });
-    for (let n = -1; !isOpen; n = n === -1 ? -2 : -1) {
-      await put(watched(n));
+    opened.catch(() => undefined);
+    for (let probe = 0; !isOpen; probe += 1) {
+      expect(probe, "writes before the feed opens").to.be.below(PROBES);
+      await put(watched(probe % 2 === 0 ? -1 : -2));
       await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
     }
     await opened;
