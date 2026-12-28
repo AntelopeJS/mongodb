@@ -22,7 +22,6 @@ import {
   Measured,
   Sequentially,
   type Source,
-  SourceFor,
   ValueOf,
 } from "./measures";
 
@@ -397,7 +396,7 @@ export async function ProfileRelation(
 ): Promise<RelationProfile> {
   const located = await Locate(request.relation);
   const descriptions = SelectColumns(located, request.columns);
-  const source = await SourceFor(located.name);
+  const { source } = located;
   const rows = await RowsOf(located, source);
   const measuredRows = source.sample?.rows ?? ValueOf(rows)?.rows;
   const columns = descriptions

@@ -46,9 +46,7 @@ export async function MeasuredCollection(name: string): Promise<Collection> {
   });
 }
 
-export async function EstimatedRows(
-  collection: Collection,
-): Promise<number | null> {
+async function EstimatedRows(collection: Collection): Promise<number | null> {
   try {
     return await collection.estimatedDocumentCount({
       maxTimeMS: DEFAULT_MEASURE_TIMEOUT_MS,

@@ -7,8 +7,10 @@ import {
   Profile,
   SampleRows,
 } from "@antelopejs/interface-database-catalog";
+import type { CommandStartedEvent } from "mongodb";
 
 import { GetOptions, type Options, SetOptions } from "../config";
+import { GetDatabase } from "../connection";
 import { SetMeasureTimeoutForTests } from "../implementations/catalog/measures";
 import { AdminClient, CLIENT_DATABASE, WRITER_USER } from "./fixture";
 
@@ -47,6 +49,30 @@ async function Refusal<T>(work: () => PromiseLike<T>): Promise<string> {
     return error instanceof Error ? error.message : String(error);
   }
   throw new Error("the catalog call was expected to be refused");
+}
+
+const ID_END_READ = /^\[\{"\$sort":\{"_id":(-?1)\}\}/;
+
+/** Each read of an end of an `_id` index and of a row estimate that `work` sends, in name order. */
+async function FactReads<T>(work: () => PromiseLike<T>): Promise<string[]> {
+  const { client } = await GetDatabase();
+  const reads: string[] = [];
+  const listener = ({ command }: CommandStartedEvent) => {
+    const pipeline: unknown = command.pipeline;
+    const end = ID_END_READ.exec(JSON.stringify(pipeline ?? []));
+    if (end) {
+      reads.push(`${command.aggregate} _id ${end[1]}`);
+    } else if (command.count) {
+      reads.push(`${command.count} estimate`);
+    }
+  };
+  client.on("commandStarted", listener);
+  try {
+    await work();
+    return reads.sort();
+  } finally {
+    client.off("commandStarted", listener);
+  }
 }
 
 const started = new Date();
@@ -133,6 +159,38 @@ describe("the relations an external MongoDB catalog lists and describes", () => 
     const tags = customers.columns.find((column) => column.name === "tags");
     expect(tags?.accepts[0].declared).to.equal("string[]");
     expect(tags?.readOnly).to.be.a("string");
+  });
+});
+
+describe("the facts one external MongoDB catalog call answers from", () => {
+  it("reads each end of _id and the row estimate once per relation, so no answer contradicts itself", async () => {
+    const relation = Relation("orders");
+    const orders = ["orders _id -1", "orders _id 1", "orders estimate"];
+    const customers = orders.map((read) => read.replace("orders", "customers"));
+    const reads = {
+      describe: await FactReads(() => DescribeRelations([relation])),
+      profile: await FactReads(() =>
+        Profile({ relation, columns: ["status"] }),
+      ),
+      sample: await FactReads(() => SampleRows({ relation, limit: 1 })),
+      check: await FactReads(() =>
+        CheckReference({
+          from: { relation, column: "customerId" },
+          to: { relation: Relation("customers"), column: "_id" },
+        }),
+      ),
+    };
+    expect(reads).to.deep.equal({
+      describe: orders,
+      profile: orders,
+      sample: orders,
+      check: [...customers, ...orders],
+    });
+  });
+
+  it("answers no row estimate for a view it describes", async () => {
+    const [view] = await DescribeRelations([Relation("big_customers")]);
+    expect(view).to.include({ estimatedRows: null, estimate: null, key: null });
   });
 });
 

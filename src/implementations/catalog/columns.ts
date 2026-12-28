@@ -14,7 +14,7 @@ import {
   type ValidatorProperty,
   type ValidatorSchema,
 } from "../database/external-probe";
-import { Described, type Source, SourceFor, ValueOf } from "./measures";
+import { Described, type Source, ValueOf } from "./measures";
 
 /** How many sampled values of one native type one field holds. */
 interface FieldType {
@@ -382,11 +382,10 @@ function WithValidatorFields(
  * `_id` first: their native types and shares, the declarations that read them, and what is lost.
  */
 export async function DescribeColumns(
-  collection: string,
+  source: Source,
   validator: ValidatorSchema | undefined,
   key: KeyFinding,
 ): Promise<ColumnDescription[]> {
-  const source = await SourceFor(collection);
   const sampled = await SampledFields(source);
   const columns: ColumnDescription[] = [];
   for (const stats of WithValidatorFields(sampled.fields, validator)) {

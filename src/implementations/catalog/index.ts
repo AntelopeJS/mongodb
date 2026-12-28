@@ -82,7 +82,8 @@ export function DescribeRelations(
     const ordered = relations.flatMap((relation) =>
       listed.filter((entry) => RelationName(entry) === relation),
     );
-    return Sequentially(ordered, DescribeRelation);
+    const described = await Sequentially(ordered, DescribeRelation);
+    return described.map(({ description }) => description);
   });
 }
 

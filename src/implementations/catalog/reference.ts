@@ -8,7 +8,7 @@ import type { Document } from "mongodb";
 import type { KeyClass } from "../database/external-descriptor";
 import { type BsonValue, KeyValues } from "../database/external-read";
 import { type Located, Locate, SelectColumns } from "./locate";
-import { Measured, SourceFor, ValueOf } from "./measures";
+import { Measured, ValueOf } from "./measures";
 import { TextOf } from "./text";
 
 /** The most distinct child values a check probes the target with. */
@@ -46,9 +46,8 @@ async function FoundTexts(
   column: string,
   candidates: BsonValue[],
 ): Promise<Measure<Set<string>>> {
-  const source = await SourceFor(to.name);
   const measured = await Measured<{ _id: Document[keyof Document] }>(
-    { ...source, stages: [] },
+    { ...to.source, stages: [] },
     [
       { $match: { [column]: { $in: candidates } } },
       { $group: { _id: `$${column}` } },
@@ -74,7 +73,7 @@ export async function CheckColumnReference(
   SelectColumns(from, [check.from.column]);
   const to = await Locate(check.to.relation);
   SelectColumns(to, [check.to.column]);
-  const source = await SourceFor(from.name);
+  const { source } = from;
   const field = check.from.column;
   const grouped = await Measured<ValueRow>(source, [
     { $match: { [field]: { $ne: null } } },
