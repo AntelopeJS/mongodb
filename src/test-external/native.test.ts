@@ -9,7 +9,32 @@ import {
   WRITER_USER,
 } from "./fixture";
 
+/** An address that may name a supplier. None of the fixture's does. */
+interface ErpAddress {
+  supplier: string;
+}
+
 let erp: Schema<ErpTables>;
+
+/** The documents the module's last read of `collection` examined, those of its joins included. */
+async function LastDocumentsRead(collection: string): Promise<number> {
+  const admin = await AdminClient();
+  try {
+    const [entry] = await admin
+      .db(CLIENT_DATABASE)
+      .collection("system.profile")
+      .find({
+        user: `${WRITER_USER}@${CLIENT_DATABASE}`,
+        "command.aggregate": collection,
+      })
+      .sort({ ts: -1 })
+      .limit(1)
+      .toArray();
+    return Number(entry?.docsExamined);
+  } finally {
+    await admin.close();
+  }
+}
 
 function Orders() {
   return erp.instance().table("orders");
@@ -94,6 +119,26 @@ describe("comparisons an external collection's indexes serve", () => {
     expect(await Orders().sum("total").run()).to.equal(
       Number(native.sum.toString()),
     );
+  });
+
+  it("joins on a UUID _id without reading the collection for a row that lacks the key", async () => {
+    const PAGE = 5;
+    const rows = await erp
+      .instance()
+      .table("customers")
+      .orderBy("_id")
+      .slice(0, PAGE)
+      .map((row) => ({
+        supplier: erp
+          .instance()
+          .table("suppliers")
+          .get(row.key("address").cast<ErpAddress>().key("supplier"))
+          .key("name", "none"),
+      }))
+      .run();
+
+    expect(rows).to.deep.equal(Array(PAGE).fill({ supplier: "none" }));
+    expect(await LastDocumentsRead("customers")).to.equal(PAGE);
   });
 
   it("averages, and takes the minimum and maximum of, a number field whose stray string reads null", async () => {

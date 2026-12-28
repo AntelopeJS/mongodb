@@ -171,6 +171,14 @@ const KEY_CONVERSIONS = new Map(
   }),
 );
 
+/**
+ * The key of a join, `null` when the row lacks it. MongoDB bounds no index with a missing value, and
+ * reads the whole joined collection for that row.
+ */
+export function JoinKey(key: BsonValue): Document {
+  return { $ifNull: [key, null] };
+}
+
 /** An expression converting a runtime value, rendered or native, to the key type class. */
 export function KeyExpression(key: KeyClass, value: BsonValue): BsonValue {
   const to = KEY_CONVERSIONS.get(key);
