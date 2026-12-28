@@ -8,11 +8,12 @@ import {
   UUID,
 } from "mongodb";
 
-import type {
-  DeclaredKind,
-  ExternalCollection,
-  FieldDescriptor,
-  WriteType,
+import {
+  type DeclaredKind,
+  type ExternalCollection,
+  type FieldDescriptor,
+  WRITES,
+  type WriteType,
 } from "./external-descriptor";
 import { ownEntry } from "./utils";
 import { InvalidValues, type InvalidValue } from "./external-errors";
@@ -55,6 +56,8 @@ const ID_FIELD = "_id";
 const DROPPED_KEYS = new Set(["_instance"]);
 const INT32_MAX = 2 ** 31 - 1;
 const INT32_MIN = -(2 ** 31);
+const ISO_TEXT =
+  /^((?:\d{4}|[+-]\d{6})-\d{2}-\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
 const DECIMAL_TEXT = /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i;
 const GENERATED_KEYS = new Map<string, () => BsonValue>([
   ["objectId", () => new ObjectId()],
@@ -79,8 +82,6 @@ const BSON_TYPE_NAMES: Record<WriteType, string> = {
   bool: "bool",
 };
 
-const WRITE_TYPE_NAMES = new Set<string>(Object.keys(BSON_TYPE_NAMES));
-
 const EXPECTED = new Map<WriteType, string>([
   ["objectId", "expects an ObjectId: 24 hexadecimal characters"],
   ["uuid", "expects a UUID"],
@@ -95,7 +96,7 @@ const EXPECTED = new Map<WriteType, string>([
     "decimal",
     "expects a finite number, or a decimal text of at most 34 digits",
   ],
-  ["date", "expects a date"],
+  ["date", "expects a date, or the ISO 8601 text of one"],
   ["bool", "expects a boolean"],
 ]);
 
@@ -107,10 +108,24 @@ function TextOf(value: BsonValue): string | undefined {
   return ConstantKind(value) === "string" ? KeyText(value) : undefined;
 }
 
-function DateOf(value: BsonValue): Date | undefined {
-  const date =
-    value instanceof Date ? value : new Date(TextOf(value) ?? Number.NaN);
+function ValidDate(date: Date): Date | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
+/** The date an ISO 8601 text spells. `Date` reads one in any prose, and rolls February 31 over to March. */
+function IsoDate(text: string): Date | undefined {
+  const day = ISO_TEXT.exec(text)?.[1];
+  if (day === undefined) {
+    return undefined;
+  }
+  const isRealDay = ValidDate(new Date(day))?.toISOString().startsWith(day);
+  return isRealDay ? ValidDate(new Date(text)) : undefined;
+}
+
+function DateOf(value: BsonValue): Date | undefined {
+  return value instanceof Date
+    ? ValidDate(value)
+    : IsoDate(TextOf(value) ?? "");
 }
 
 function LongOf(value: BsonValue): Long | undefined {
@@ -221,8 +236,9 @@ function Converted(
 }
 
 /**
- * The value an update stores: converted to the stored value's own type where the field's sampled
- * types allow it, so a mixed field stays as each document had it, else to the field's write type.
+ * The value an update stores: converted to the stored value's own type where the field was sampled
+ * with that type and its declared kind reads it, so a mixed field stays as each document had it,
+ * else to the field's write type.
  */
 function StoredTypeExpression(
   walk: Walk,
@@ -250,9 +266,8 @@ function StoredTypeExpression(
   }
   const fallback =
     converted === undefined ? `$${descriptor.field}` : { $literal: converted };
-  const others = descriptor.nativeTypes.filter(
-    (type): type is WriteType =>
-      type !== writeType && WRITE_TYPE_NAMES.has(type),
+  const others = (WRITES[descriptor.kind] ?? []).filter(
+    (type) => type !== writeType && descriptor.nativeTypes.includes(type),
   );
   return others.reduce<BsonValue>((otherwise, type) => {
     const converted = WRITER_BY_TYPE.get(type)?.(value);

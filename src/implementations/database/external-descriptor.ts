@@ -114,7 +114,8 @@ export const READS: Record<DeclaredKind, readonly string[]> = {
   any: [],
 };
 
-const WRITES: Partial<Record<DeclaredKind, readonly WriteType[]>> = {
+/** The native types a value of each declared kind is written as, all of which it reads back. */
+export const WRITES: Partial<Record<DeclaredKind, readonly WriteType[]>> = {
   string: ["string", "objectId", "uuid", "decimal", "long"],
   number: ["int", "long", "double", "decimal"],
   boolean: ["bool"],
