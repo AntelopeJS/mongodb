@@ -5,6 +5,13 @@ import type { AggregationCursor, Collection, Document } from "mongodb";
 const DECODING_SLICE_MS = 5;
 
 /**
+ * The rows the first reply to `run` holds, where the server stops at 101 by default. A reply that fills
+ * up costs one more trip, so this fits a page of 1,000 rows. The later replies hold all that fits in 16 MB,
+ * and the server fills them faster, so a long read gains nothing from a larger first one.
+ */
+export const FIRST_REPLY_ROWS = 1001;
+
+/**
  * Hands to `take` each row `cursor` already holds, without fetching more. One reply of the server holds
  * up to 16 MB of rows, which take hundreds of milliseconds to decode, so other work runs between two
  * slices of them.
