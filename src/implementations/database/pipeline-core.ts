@@ -18,7 +18,7 @@ import {
 } from "./indexes";
 import { GetCollection } from "../../connection";
 import { ToChangeEvent } from "./change-event";
-import { FIRST_REPLY_ROWS, TakeHeldRows } from "./held-rows";
+import { FIRST_REPLY_ROWS, KillServerCursor, TakeHeldRows } from "./held-rows";
 import { ForgetRefusedHint } from "./index-hints";
 import { RequirePreImages } from "./instance-scope";
 import type { BsonDocument, BsonValue } from "./external-read";
@@ -88,23 +88,6 @@ interface SortStage {
 /** The most keys MongoDB takes in one `$sort`; past it, chained orders drop their earliest keys. */
 const MAX_SORT_KEYS = 32;
 
-/** Kills the server cursor `cursor` still names, if any; one the driver killed or exhausted names none. */
-async function KillServerCursor(
-  collection: Collection,
-  cursor: AggregationCursor<Document>,
-): Promise<void> {
-  const id = cursor.id;
-  if (id === undefined || id.isZero()) {
-    return;
-  }
-  await collection.db
-    .command(
-      { killCursors: collection.collectionName, cursors: [id] },
-      { readPreference: cursor.readPreference },
-    )
-    .catch(() => undefined);
-}
-
 /**
  * The aggregation pipeline of one stream: its state, how it runs, and the stages that filter,
  * project, order or reduce it without rewriting its root.
@@ -152,6 +135,9 @@ export class PipelineCore {
    * by one `$sort` that ranks on its own keys first, then breaks ties on these.
    */
   protected currentSort?: SortStage;
+
+  /** The stage that streams the list of a `distinct` without a field, while nothing reads the list. */
+  private streamedList?: Document;
 
   public constructor(source: PipelineSource) {
     this.schemaId = source.schemaId;
@@ -609,9 +595,19 @@ export class PipelineCore {
       },
     });
     if (!this.inCompoundObject) {
-      this.pipeline.push({
-        $unwind: { path: `$${wrapped}` },
-      });
+      const values = { $unwind: { path: `$${wrapped}` } };
+      this.pipeline.push(values);
+      this.streamedList = stage.options.field ? undefined : values;
+    }
+  }
+
+  /** Has the next stage read the list of a `distinct` without a field as one value. */
+  protected gatherList() {
+    if (this.streamedList) {
+      this.pipeline.splice(this.pipeline.indexOf(this.streamedList), 1);
+      this.streamedList = undefined;
+      this.singleElement = true;
+      this.rowDefault = [];
     }
   }
 }

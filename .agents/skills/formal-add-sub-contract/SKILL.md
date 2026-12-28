@@ -1,6 +1,6 @@
 ---
 name: formal-add-sub-contract
-description: Property check, with fast-check and a real mongod, of ValueProxy add and sub in @antelopejs/mongodb against the interface-database contract over every receiver kind (field, constant, $let-bound), receiver type and operand type (src/implementations/database/expression.ts: stage_add, addNumber, addByReceiver, stage_sub, SecondsOnDate, CondenseValue). Use when a change touches those functions, or needs proof that add and sub answer seconds on dates, concatenate strings and lists, and never fail the pipeline.
+description: Property check, with fast-check and a real mongod, of ValueProxy add and sub in @antelopejs/mongodb against the interface-database contract over every receiver kind (field, constant, $let-bound), receiver type and operand type (stage_add, addNumber, addByReceiver, stage_sub and CondenseValue in src/implementations/database/expression.ts, SecondsOnDate in date-operands.ts). Use when a change touches those functions, or needs proof that add and sub answer seconds on dates, concatenate strings and lists, and never fail the pipeline.
 ---
 
 # Formal check: `add` and `sub` over every operand type
@@ -76,7 +76,7 @@ The check runs the translation on a real mongod, so the server answers are real;
 | --- | --- |
 | add | `stage_add`, `addNumber` and `addByReceiver` (implementations/database/expression.ts:222-262) |
 | sub | `stage_sub` (implementations/database/expression.ts:265-293) |
-| seconds and receivers | `IsDate` and `SecondsOnDate` (implementations/database/expression.ts:98-120), `CondenseValue` (implementations/database/expression.ts:73-96) |
+| seconds and receivers | `IsDate` and `SecondsOnDate` (implementations/database/date-operands.ts), `CondenseValue` (implementations/database/expression.ts:73-96) |
 | query | `RunQuery` (implementations/database/query.ts) over a real mongod |
 
 The sync commit is `5a4e815` on AntelopeJS/mongodb `next`.

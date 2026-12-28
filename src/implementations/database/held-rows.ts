@@ -1,5 +1,5 @@
 import { setImmediate } from "node:timers/promises";
-import type { AggregationCursor, Document } from "mongodb";
+import type { AggregationCursor, Collection, Document } from "mongodb";
 
 /** How long a read decodes rows before it lets the other work of the process run. */
 const DECODING_SLICE_MS = 5;
@@ -30,4 +30,21 @@ export async function TakeHeldRows(
     }
     [row] = cursor.readBufferedDocuments(1);
   }
+}
+
+/** Kills the server cursor `cursor` still names, if any; one the driver killed or exhausted names none. */
+export async function KillServerCursor(
+  collection: Collection,
+  cursor: AggregationCursor<Document>,
+): Promise<void> {
+  const id = cursor.id;
+  if (id === undefined || id.isZero()) {
+    return;
+  }
+  await collection.db
+    .command(
+      { killCursors: collection.collectionName, cursors: [id] },
+      { readPreference: cursor.readPreference },
+    )
+    .catch(() => undefined);
 }

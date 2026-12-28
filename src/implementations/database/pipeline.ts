@@ -15,7 +15,6 @@ import {
   type ArgumentProvider,
   type DecodedOperand,
   type DecodingContext,
-  DefaultConstant,
   DefaultExpression,
   hasKey,
   HasValue,
@@ -25,10 +24,10 @@ import {
   Temporary,
 } from "./utils";
 import {
+  ConstantOf,
   DecodeFunction,
   DecodeLiteralValue,
   DecodeValue,
-  IsConstantValue,
   isPlainObject,
 } from "./expression";
 import { PipelineCore, type PipelineSource } from "./pipeline-core";
@@ -102,62 +101,59 @@ export class AggregationPipeline extends PipelineCore {
     return query;
   }
 
+  /** Decodes a query on another table: a stage of this pipeline reads it beside each row. */
+  private readonly readSubquery: ArgumentProvider = async (subQuery, scope) => {
+    const tmp = Temporary("join");
+    const tmpRoot = Temporary("parentRoot");
+    const getStage = subQuery.find(
+      (s) => s.stage === "get" || s.stage === "getAll",
+    );
+    const fkExpr = getStage?.args?.[0]
+      ? await DecodeValue(getStage.args[0], scope)
+      : null;
+    const element = isString(fkExpr) ? fkExpr : "";
+    const source = scope.mapVarSources.get(element);
+    const isWholeRow = subQuery.at(-1) === getStage;
+    const rightScope = scope.withRoot(`$$${tmpRoot}`);
+    if (!isWholeRow) {
+      rightScope.mapVarSources.delete(element);
+    }
+    const rightStream = await this.readTable(subQuery, rightScope);
+    assert(rightStream, "Subquery must read a table");
+
+    this.pendingUnset.push(tmp);
+    if (source && getStage && isWholeRow) {
+      const plan = ArrayLookup(rightStream, getStage, element, source, tmp);
+      this.pipeline.push(plan.stage);
+      return plan.match;
+    }
+
+    let resultField: Document | string = rightStream.valueIn(tmp);
+    if (source) {
+      const plan = ArrayQueryLookup(rightStream, element, source, tmpRoot, tmp);
+      this.pipeline.push(plan.stage);
+      resultField = plan.match;
+    } else {
+      this.pipeline.push({
+        $lookup: {
+          from: rightStream.collection,
+          let: { [tmpRoot]: "$$ROOT" },
+          pipeline: NestedStages(rightStream),
+          as: tmp,
+        },
+      });
+    }
+    if (rightStream.singleElement) {
+      const first = { $first: resultField };
+      const none = rightStream.emptyAnswer() ?? null;
+      return { $ifNull: [first, none === null ? null : { $literal: none }] };
+    }
+    return resultField;
+  };
+
   public async addStages(stages: QueryStage[]) {
     const oldSubquery = this.context.subquery;
-    this.context.subquery = async (subQuery, scope) => {
-      const tmp = Temporary("join");
-      const tmpRoot = Temporary("parentRoot");
-      const getStage = subQuery.find(
-        (s) => s.stage === "get" || s.stage === "getAll",
-      );
-      const fkExpr = getStage?.args?.[0]
-        ? await DecodeValue(getStage.args[0], scope)
-        : null;
-      const element = isString(fkExpr) ? fkExpr : "";
-      const source = scope.mapVarSources.get(element);
-      const isWholeRow = subQuery.at(-1) === getStage;
-      const rightScope = scope.withRoot(`$$${tmpRoot}`);
-      if (!isWholeRow) {
-        rightScope.mapVarSources.delete(element);
-      }
-      const rightStream = await this.readTable(subQuery, rightScope);
-      assert(rightStream, "Subquery must read a table");
-
-      this.pendingUnset.push(tmp);
-      if (source && getStage && isWholeRow) {
-        const plan = ArrayLookup(rightStream, getStage, element, source, tmp);
-        this.pipeline.push(plan.stage);
-        return plan.match;
-      }
-
-      let resultField: Document | string = rightStream.valueIn(tmp);
-      if (source) {
-        const plan = ArrayQueryLookup(
-          rightStream,
-          element,
-          source,
-          tmpRoot,
-          tmp,
-        );
-        this.pipeline.push(plan.stage);
-        resultField = plan.match;
-      } else {
-        this.pipeline.push({
-          $lookup: {
-            from: rightStream.collection,
-            let: { [tmpRoot]: "$$ROOT" },
-            pipeline: NestedStages(rightStream),
-            as: tmp,
-          },
-        });
-      }
-      if (rightStream.singleElement) {
-        const first = { $first: resultField };
-        const none = rightStream.emptyAnswer() ?? null;
-        return { $ifNull: [first, none === null ? null : { $literal: none }] };
-      }
-      return resultField;
-    };
+    this.context.subquery = this.readSubquery;
     try {
       for (const stage of stages) {
         const stageCallback: `stage_${string}` = `stage_${stage.stage}`;
@@ -171,6 +167,7 @@ export class AggregationPipeline extends PipelineCore {
         if (!KEEPS_SORT.has(stage.stage)) {
           this.currentSort = undefined;
         }
+        this.gatherList();
         await callback.apply(this, [stage]);
         this.rowDefault = this.defaultAfter(stage);
       }
@@ -186,7 +183,7 @@ export class AggregationPipeline extends PipelineCore {
     }
     if (IsQueryStage(stage, "default")) {
       const [value] = stage.args;
-      return this.rowDefault ?? (IsConstantValue(value) ? value : undefined);
+      return this.rowDefault ?? ConstantOf(value);
     }
     if (!IsQueryStage(stage, "key")) {
       return undefined;
@@ -194,7 +191,20 @@ export class AggregationPipeline extends PipelineCore {
     const [name, fallback] = stage.args;
     const row = this.rowDefault;
     const field = isPlainObject(row) && isString(name) ? row[name] : undefined;
-    return field ?? fallback;
+    return field ?? ConstantOf(fallback);
+  }
+
+  /** Makes `value` the row of a query for one value that meets none, for the stages behind to read. */
+  private answerInstead(value: QueryValue) {
+    if (!this.wrappedObject) {
+      this.setRoot(this.getRoot());
+    }
+    const row = { [this.makeWrapped()]: { $literal: value } };
+    this.pipeline.push(
+      { $unionWith: { pipeline: [{ $documents: [row] }] } },
+      { $limit: 1 },
+    );
+    this.reductionDefault = undefined;
   }
 
   /** Writes `val` as the row's value. */
@@ -215,9 +225,12 @@ export class AggregationPipeline extends PipelineCore {
     const field = IsValueProxy(name)
       ? await DecodeValue(name, this.context)
       : undefined;
-    const defaultValue = stage.args[1];
+    const defaultValue: unknown =
+      stage.args[1] === undefined
+        ? undefined
+        : await DecodeLiteralValue(stage.args[1], this.context);
     const read = (root: string) =>
-      DefaultConstant(
+      DefaultExpression(
         IsValueProxy(name)
           ? { $getField: { field, input: root } }
           : ReadField(root, String(name)),
@@ -292,6 +305,10 @@ export class AggregationPipeline extends PipelineCore {
         },
       });
     } else {
+      const missing = this.singleElement ? this.emptyAnswer() : undefined;
+      if (missing !== undefined && !this.inCompoundObject) {
+        this.answerInstead(missing);
+      }
       const root = this.getRoot();
       this.setRoot(await runmap(root));
       this.flushPendingUnset();
@@ -335,24 +352,19 @@ export class AggregationPipeline extends PipelineCore {
     );
     const [, predicate, mapper] = stage.args;
     assert(rightStream, "Join must read a table");
+    this.context.subquery = rightStream.readSubquery;
     const root = this.getRoot();
     const tmp = Temporary("join");
+    const joins = await DecodeFunction(predicate, this.context, [
+      `$$${tmp}`,
+      rightStream.getRoot(),
+    ]);
     this.pipeline.push(
       {
         $lookup: {
           from: rightStream.collection,
           let: { [tmp]: root },
-          pipeline: [
-            ...rightStream.pipeline,
-            {
-              $match: {
-                $expr: await DecodeFunction(predicate, this.context, [
-                  `$$${tmp}`,
-                  rightStream.getRoot(),
-                ]),
-              },
-            },
-          ],
+          pipeline: [...rightStream.pipeline, { $match: { $expr: joins } }],
           as: tmp,
         },
       },
@@ -368,6 +380,12 @@ export class AggregationPipeline extends PipelineCore {
         },
       },
     );
+    this.context.subquery = this.readSubquery;
+    if (rightStream.pendingUnset.length > 0) {
+      this.pipeline.push({
+        $unset: rightStream.pendingUnset.map((field) => `${tmp}.${field}`),
+      });
+    }
     this.pendingUnset.push(tmp);
     this.setRoot(await DecodeFunction(mapper, this.context, [root, `$${tmp}`]));
     this.flushPendingUnset();

@@ -114,13 +114,18 @@ export function DefaultExpression(data: string | Document, def: any) {
 }
 
 /**
- * Reads the top-level field `name` of `root`. A name that holds a dot is one field name, never a
- * nested path, so it goes through `$getField`.
+ * Reads the top-level field `name` of `root`. A name that holds a dot or starts with `$` is one field
+ * name, never a path, so it goes through `$getField`.
  */
 export function ReadField(root: string, name: string): string | Document {
-  return name.includes(".")
-    ? { $getField: { field: { $literal: name }, input: root } }
-    : `${root}.${name}`;
+  return NamesField(name)
+    ? `${root}.${name}`
+    : { $getField: { field: { $literal: name }, input: root } };
+}
+
+/** Tells whether MongoDB takes `document` as a replacement: it reads a first-level name with a leading `$` as an operator. */
+export function IsReplacement(document: Document): boolean {
+  return !Object.keys(document).some((name) => name.startsWith("$"));
 }
 
 /** Tells whether an object literal of an expression takes `name` as the name of a field. */
@@ -157,16 +162,6 @@ export function RecordExpression(
 /** Drops the documents without a value at `field`, which `$lookup` takes for a match of a null, missing or empty local key. */
 export function HasValue(field: string): Document {
   return { $match: { $expr: { $gt: [`$${field}`, null] } } };
-}
-
-export function DefaultConstant(
-  data: string | Document,
-  def: QueryStage<"key">["args"][1],
-) {
-  return DefaultExpression(
-    data,
-    def === undefined ? undefined : { $literal: def },
-  );
 }
 
 export function Temporary(name?: string) {
