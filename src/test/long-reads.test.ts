@@ -15,39 +15,37 @@ interface Task {
 const SCHEMA_ID = "long-reads";
 const INSTANCE = "tenant";
 const ROWS = 30_000;
-const ROUNDS = 3;
 const PAGE = 1000;
+/** Shorter than the 5 ms a read decodes for before it yields, and longer than an idle turn. */
+const BUSY_TURN_MS = 4;
+/** Decoding the rows in one go keeps a turn busy once per reply, and the rows take two replies. */
+const FEWEST_YIELDS = 6;
 
 const schema = new Schema<{ tasks: Task }>(SCHEMA_ID, {
   tasks: { fields: {}, indexes: {} },
 });
 const tasks = () => schema.instance(INSTANCE).table("tasks").orderBy("_id");
 
-/** The longest time the process did nothing else while `read` ran, over the best of a few rounds. */
-async function longestPause(read: () => Promise<void>): Promise<number> {
-  const pauses: number[] = [];
-  for (let round = 0; round < ROUNDS; round += 1) {
-    let isReading = true;
-    let last = performance.now();
-    let longest = 0;
-    const beat = () => {
-      const now = performance.now();
-      longest = Math.max(longest, now - last);
-      last = now;
-      if (isReading) {
-        setImmediate(beat);
-      }
-    };
-    beat();
-    try {
-      await read();
-    } finally {
-      isReading = false;
+/** How many turns `read` kept the process busy for: a slower machine takes more of them, never fewer. */
+async function busyTurns(read: () => Promise<void>): Promise<number> {
+  let isReading = true;
+  let last = performance.now();
+  let turns = 0;
+  const beat = () => {
+    const now = performance.now();
+    turns += now - last >= BUSY_TURN_MS ? 1 : 0;
+    last = now;
+    if (isReading) {
+      setImmediate(beat);
     }
-    beat();
-    pauses.push(longest);
+  };
+  beat();
+  try {
+    await read();
+  } finally {
+    isReading = false;
   }
-  return Math.min(...pauses);
+  return turns;
 }
 
 /** How many times `read` goes back to the server for more rows. */
@@ -67,8 +65,6 @@ async function furtherTrips(read: () => Promise<void>): Promise<number> {
 }
 
 describe("a read of many rows", () => {
-  let wholeReply: number;
-
   before(async () => {
     await schema.createInstance(INSTANCE).run();
     await tasks().count().run();
@@ -81,25 +77,23 @@ describe("a read of many rows", () => {
         _instance: INSTANCE,
       })),
     );
-    wholeReply = await longestPause(async () => {
-      await stored.find().toArray();
-    });
   });
 
   after(async () => {
+    await (await GetCollection(collectionName(SCHEMA_ID, "tasks"))).drop();
     await schema.destroyInstance(INSTANCE).run();
   });
 
   it("lets other work run while run() decodes them", async () => {
-    const pause = await longestPause(async () => {
+    const turns = await busyTurns(async () => {
       expect(await tasks().run()).to.have.lengthOf(ROWS);
     });
 
-    expect(pause).to.be.below(wholeReply / 2);
+    expect(turns).to.be.at.least(FEWEST_YIELDS);
   });
 
   it("lets other work run while a cursor decodes them", async () => {
-    const pause = await longestPause(async () => {
+    const turns = await busyTurns(async () => {
       let read = 0;
       for await (const _ of tasks().cursor()) {
         read += 1;
@@ -110,7 +104,7 @@ describe("a read of many rows", () => {
       expect(read).to.equal(ROWS);
     });
 
-    expect(pause).to.be.below(wholeReply / 2);
+    expect(turns).to.be.at.least(FEWEST_YIELDS);
   });
 
   it("answers a page of 1,000 rows of run() in one trip, while a cursor takes its rows in batches", async () => {

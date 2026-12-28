@@ -13,9 +13,9 @@ interface Row {
 type Event = [type: string, before: unknown, after: unknown];
 
 const INSTANCE = "selected-change-feeds-tenant";
-const RETRY_MS = 200;
+const RETRY_MS = 20;
 /** The writes that wait for a feed to open, half the time a test has. */
-const PROBES = 25;
+const PROBES = 250;
 const LAST = 999;
 
 const schema = new Schema<{ rows: Row }>("selected-change-feeds", {

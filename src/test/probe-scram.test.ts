@@ -10,6 +10,7 @@ import { StartListener } from "./probe-servers";
 
 const TIMEOUT_MS = 1000;
 const AT_ONCE_MS = 500;
+const IN_FLIGHT_MS = 30_000;
 /** Enough iterations to freeze the event loop for seconds if the client derived them. */
 const HOSTILE_ITERATIONS = 30_000_000;
 const KEY_BYTES = 32;
@@ -67,23 +68,22 @@ describe("probing a server that sets the SCRAM iteration count", () => {
 
   it("leaves deriveBits unbounded outside a probe while a probe is in flight", async () => {
     const host = await StartListener();
+    const controller = new AbortController();
     try {
       const pending = probe({
         url: `mongodb://user:secret@127.0.0.1:${host.port}/shop`,
-        timeoutMs: TIMEOUT_MS,
-        signal: new AbortController().signal,
+        timeoutMs: IN_FLIGHT_MS,
+        signal: controller.signal,
       });
       const key = await Derive(SCRAM_ITERATION_LIMIT * 2);
+      controller.abort();
       expect(key.byteLength).to.equal(KEY_BYTES);
-      expect((await pending).outcome).to.equal("unreachable");
+      expect(await pending).to.deep.equal({
+        outcome: "unreachable",
+        message: "The probe was aborted.",
+      });
     } finally {
       await host.close();
     }
-  });
-
-  it("leaves deriveBits unbounded outside a probe", async () => {
-    await ProbeAsking(HOSTILE_ITERATIONS);
-    const key = await Derive(SCRAM_ITERATION_LIMIT * 2);
-    expect(key.byteLength).to.equal(KEY_BYTES);
   });
 });

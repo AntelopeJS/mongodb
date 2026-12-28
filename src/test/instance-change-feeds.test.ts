@@ -10,9 +10,9 @@ interface Row {
 }
 
 const SCHEMA_ID = "instance-change-feeds";
-const NAMED = "tenant-a";
+const NAMED = "$tenant-a";
 const FEED_TIMEOUT_MS = 5000;
-const PROBE_INTERVAL_MS = 200;
+const PROBE_INTERVAL_MS = 20;
 
 const schema = new Schema<{ rows: Row }>(SCHEMA_ID, {
   rows: { fields: {}, indexes: {} },

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { Schema } from "@antelopejs/interface-database/schema";
 
+import { GetCollection } from "../connection";
+import { collectionName } from "../implementations/database/utils";
+
 const SCHEMA_ID = "group-mapper-limits";
 const LARGE = "large-group";
 const SMALL = "small-group";
@@ -90,6 +93,7 @@ describe("group mapper limits", function () {
   });
 
   after(async () => {
+    await (await GetCollection(collectionName(SCHEMA_ID, "readings"))).drop();
     await schema.destroyInstance(LARGE).run();
     await schema.destroyInstance(SMALL).run();
     await schema.destroyInstance(HEAVY).run();

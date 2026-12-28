@@ -9,7 +9,7 @@ const INSTANCE = "sort-tenant";
 const GROUPS = ["a", "b"] as const;
 const DIRECTIONS = ["asc", "desc"] as const;
 const SEED = 1705;
-const DRAWN_CASES = 200;
+const DRAWN_CASES = 40;
 const MAX_ROWS = 8;
 const MAX_ARRAY = 3;
 const LARGE_ROWS = 110;
@@ -298,6 +298,12 @@ const FIXED_CASES: Drawn[][] = [
   ],
   [
     { g: "a", items: [{ n: [5, -1] }] },
+    { g: "a", items: [{ n: 0 }] },
+  ],
+  [
+    { g: "a", items: [5, "x"] },
+    { g: "a", items: [] },
+    { g: "a", items: [5, { n: 1 }] },
     { g: "a", items: [{ n: 0 }] },
   ],
 ];

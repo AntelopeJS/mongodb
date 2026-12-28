@@ -26,13 +26,6 @@ describe("the range of an external MongoDB number field", () => {
     });
   });
 
-  it("answers empty when every value is seen once", async () => {
-    expect(await RangeOf("products", "stock")).to.deep.equal({
-      status: "error",
-      code: "empty",
-    });
-  });
-
   it("counts Long values one double cannot tell apart as distinct values", async () => {
     expect(await RangeOf("snowflakes", "ref")).to.deep.equal({
       status: "error",

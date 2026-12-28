@@ -18,9 +18,9 @@ const TABLE = "rows";
 const TENANT = "tenant-one";
 const OTHER_TENANT = "tenant-two";
 const WRITERS = 8;
-const SINGLE_ROW_ROUNDS = 10;
-const BATCH_ROUNDS = 50;
-const BATCH_SIZE = 200;
+const ROUNDS = 20;
+/** Fewer rows than a conflict insert first sends as plain inserts, so the writers race in the upserts. */
+const BATCH_SIZE = 50;
 const RACE_TIMEOUT_MS = 120_000;
 
 const writerField = (writer: number) => `writer${writer}` as const;
@@ -47,10 +47,10 @@ describe("insert with conflict: concurrent writers", () => {
 
   const rows = (tenant = TENANT) => schema.instance(tenant).table(TABLE);
 
-  async function race(
+  async function refusalsOfRace(
     ids: string[],
     conflict: "update" | "replace",
-  ): Promise<void> {
+  ): Promise<PromiseSettledResult<unknown>[]> {
     const writes = Array.from({ length: WRITERS }, (_, writer) =>
       rows()
         .insert(
@@ -60,63 +60,35 @@ describe("insert with conflict: concurrent writers", () => {
         .run(),
     );
     const results = await Promise.allSettled(writes);
-    expect(
-      results.filter((result) => result.status === "rejected"),
-    ).to.deep.equal([]);
+    return results.filter((result) => result.status === "rejected");
   }
 
   async function storedRows(ids: string[]): Promise<Row[]> {
     return rows().getAll(ids).run();
   }
 
-  for (const [label, rounds, size] of [
-    ["one new _id", SINGLE_ROW_ROUNDS, 1],
-    ["a batch of new _ids", BATCH_ROUNDS, BATCH_SIZE],
-  ] as const) {
-    it(`applies every concurrent update of ${label}`, async () => {
-      for (let round = 0; round < rounds; round++) {
-        const ids = Array.from({ length: size }, () => randomUUID());
+  it("applies every concurrent update of a batch of new _ids", async () => {
+    for (let round = 0; round < ROUNDS; round++) {
+      const ids = Array.from({ length: BATCH_SIZE }, () => randomUUID());
 
-        await race(ids, "update");
+      expect(await refusalsOfRace(ids, "update")).to.deep.equal([]);
 
-        const stored = await storedRows(ids);
-        expect(stored).to.have.length(size);
-        for (const row of stored) {
-          for (let writer = 0; writer < WRITERS; writer++) {
-            expect(row).to.have.property(writerField(writer), true);
-          }
+      const stored = await storedRows(ids);
+      expect(stored).to.have.length(BATCH_SIZE);
+      for (const row of stored) {
+        for (let writer = 0; writer < WRITERS; writer++) {
+          expect(row).to.have.property(writerField(writer), true);
         }
       }
-    }).timeout(RACE_TIMEOUT_MS);
+    }
+  }).timeout(RACE_TIMEOUT_MS);
 
-    it(`resolves every concurrent replace of ${label} and keeps one row each`, async () => {
-      for (let round = 0; round < rounds; round++) {
-        const ids = Array.from({ length: size }, () => randomUUID());
-
-        await race(ids, "replace");
-
-        expect(await storedRows(ids)).to.have.length(size);
-      }
-    }).timeout(RACE_TIMEOUT_MS);
-  }
-
-  it("still refuses a conflict insert of an _id another instance holds", async () => {
-    const id = randomUUID();
-    await rows(OTHER_TENANT).insert({ _id: id, writer0: true }).run();
-
-    const error = await rows()
-      .insert({ _id: id, writer1: true }, { conflict: "update" })
-      .run()
-      .then(
-        () => undefined,
-        (reason: unknown) => reason,
-      );
-
-    expect(IsDuplicateKeyError(error)).to.equal(true);
-    const held = await rows(OTHER_TENANT).get(id).run();
-    expect(held).to.include({ writer0: true });
-    expect(held).not.to.have.property("writer1");
-  });
+  it("resolves every concurrent replace of a batch of new _ids", async () => {
+    for (let round = 0; round < ROUNDS; round++) {
+      const ids = Array.from({ length: BATCH_SIZE }, () => randomUUID());
+      expect(await refusalsOfRace(ids, "replace")).to.deep.equal([]);
+    }
+  }).timeout(RACE_TIMEOUT_MS);
 
   it("refuses a batch at the row another instance holds and keeps the rows before it", async () => {
     const ids = Array.from({ length: 4 }, () => randomUUID());

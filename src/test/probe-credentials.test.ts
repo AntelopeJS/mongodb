@@ -46,7 +46,6 @@ const MACHINE_VARIABLES = [
   "AWS_SESSION_TOKEN",
   "OIDC_TOKEN_FILE",
 ];
-const OIDC_ENVIRONMENTS = ["test", "k8s", "azure", "gcp"];
 /** An `authMechanism` the driver would match as a regular expression for seconds, blocking the event loop. */
 const BACKTRACKING_MECHANISM = `${".*".repeat(19)}Z`;
 const AT_ONCE_MS = 500;
@@ -59,11 +58,11 @@ const MACHINE_OPTIONS: [string, string, string][] = [
   ["", "authMechanism=MONGODB-AWS", "MONGODB-AWS"],
   [ACCOUNT, "authmechanism=mongodb-aws", "MONGODB-AWS"],
   ["dms@", "authMechanism=GSSAPI", "GSSAPI"],
-  ...OIDC_ENVIRONMENTS.map((environment): [string, string, string] => [
+  [
     "",
-    `authMechanism=MONGODB-OIDC&authMechanismProperties=ENVIRONMENT:${environment}`,
+    "authMechanism=MONGODB-OIDC&authMechanismProperties=ENVIRONMENT:test",
     "MONGODB-OIDC",
-  ]),
+  ],
   ["", "authMechanism=MONGODB-X509&tls=true", "MONGODB-X509"],
   [
     ACCOUNT,

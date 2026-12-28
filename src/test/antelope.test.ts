@@ -17,7 +17,12 @@ const ROOT_PASSWORD = "root-password";
 const ADMIN_DATABASE = "admin";
 const INSTANCE_OPTIONS = [
   {
-    args: ["--setParameter", "enableTestCommands=1"],
+    args: [
+      "--setParameter",
+      "enableTestCommands=1",
+      "--journalCommitInterval",
+      "1",
+    ],
     launchTimeout: LAUNCH_TIMEOUT_MS,
   },
 ];

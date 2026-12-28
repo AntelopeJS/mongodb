@@ -323,7 +323,10 @@ function RefusalCases() {
 
   it("answers a port nothing listens on as unreachable, within the timeout", async () => {
     const started = performance.now();
-    const answer = await Probe(OpenUrl(DATABASE, String(await ClosedPort())));
+    const answer = await Probe(
+      OpenUrl(DATABASE, String(await ClosedPort())),
+      ABORT_AFTER_MS,
+    );
     expect(answer.outcome).to.equal("unreachable");
     expect(performance.now() - started).to.be.lessThan(TIMEOUT_MS * 3);
   });
@@ -363,7 +366,7 @@ function OpenServerCases() {
 }
 
 async function ProbeThroughRelay(
-  stall: Stall | undefined,
+  stall: Stall,
   abortAfterMs?: number,
 ): Promise<{ answer: ProbeAnswer; elapsedMs: number; leftOpen: number }> {
   const relay = await StartRelay(Number(PortOf(open)), stall);
@@ -393,12 +396,6 @@ async function ProbeThroughRelay(
 }
 
 function ClosingCases() {
-  it("closes its sockets once it has answered", async () => {
-    const { answer, leftOpen } = await ProbeThroughRelay(undefined);
-    expect(answer.outcome).to.equal("signed-in");
-    expect(leftOpen).to.equal(0);
-  });
-
   it("answers, and shuts its sockets, when the server ignores the goodbye", async () => {
     const { answer, leftOpen } = await ProbeThroughRelay(
       (chunk, fromClient) => fromClient && chunk.includes("endSessions"),

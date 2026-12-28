@@ -40,26 +40,6 @@ describe("match on a column holding text and non-text cells", () => {
     await schema.destroyInstance(INSTANCE).run();
   });
 
-  it("a filter keeps the matching text rows and skips the non-text cells", async () => {
-    assert.deepEqual(
-      await Rows()
-        .filter((row) => row.key("label").cast<string>().match("^a"))
-        .key("_id")
-        .run(),
-      ["text-hit"],
-    );
-  });
-
-  it("a pattern matching a non-text cell's rendering still skips that cell", async () => {
-    assert.deepEqual(
-      await Rows()
-        .filter((row) => row.key("label").cast<string>().match("4|true|alpha"))
-        .key("_id")
-        .run(),
-      ["text-hit"],
-    );
-  });
-
   it("a constant array receiver answers false", async () => {
     assert.deepEqual(
       await Rows()

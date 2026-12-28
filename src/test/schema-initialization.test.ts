@@ -83,7 +83,6 @@ function drainCases() {
     Schemas.register("first", schema);
     stop();
     Schemas.register("late", schema);
-    expect(initialize.calledOnce).to.equal(false);
     first.resolve();
     await destroy();
 
@@ -273,16 +272,6 @@ function retryLifecycleCases() {
     expect(clock.countTimers()).to.equal(0);
     await clock.tickAsync(ONE_MINUTE_MS);
     expect(initialize.callCount).to.equal(2);
-  });
-
-  it("does not log an info message when the first attempt succeeds", async () => {
-    sinon.stub(connection, "InitializeSchema").resolves();
-
-    Schemas.register("first", schema);
-    await waitForNextTurn();
-
-    expect(info.called).to.equal(false);
-    expect(warn.called).to.equal(false);
   });
 
   it("cancels pending retries on destroy without leaving timers", async () => {

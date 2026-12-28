@@ -1,5 +1,4 @@
 import { expect } from "chai";
-import { setTimeout as delay } from "node:timers/promises";
 import { ValueProxy } from "@antelopejs/interface-database";
 import {
   Schema,
@@ -18,7 +17,7 @@ interface LiteralRecord {
   nested: Record<string, string>;
   missing?: string;
   stage?: string;
-  args?: Array<string | number[]>;
+  args?: string[];
 }
 
 type SelectionKey = string | number | boolean;
@@ -37,10 +36,6 @@ const OTHER_DOLLAR_VALUE = "$dms.y";
 const DOLLAR_TAG = "$tag";
 const PLAIN_VALUE = "plain";
 const INITIAL_COUNT = 1;
-const DOLLAR_INSTANCE = "$tenant";
-const CHANGED_ID = "record-changed";
-const RETRY_MS = 200;
-const PROBES = 25;
 
 const definition: SchemaDefinition = {
   [TABLE]: {
@@ -155,16 +150,6 @@ describe("$-prefixed string values: writes", () => {
       count: INITIAL_COUNT + 1,
       nested: { path: DOLLAR_VALUE, "dotted.key": DOLLAR_VALUE },
     });
-  });
-
-  it("writes a document holding stage func and an args pair as a document", async () => {
-    await table()
-      .get(RECORD_ID)
-      .update({ stage: "func", args: [[1, 2], "x"] })
-      .run();
-
-    const stored = await table().get(RECORD_ID).run();
-    expect(stored).to.deep.include({ stage: "func", args: [[1, 2], "x"] });
   });
 
   it("stores a document whose stage field reads func on a document update", async () => {
@@ -311,31 +296,5 @@ describe("$-prefixed string values: expressions", () => {
       .run();
 
     expect(parts).to.deep.equal(["", "dms.x"]);
-  });
-});
-
-describe("$-prefixed string values: change feeds", () => {
-  seedRecords();
-
-  it("scopes a change feed to a $-prefixed instance id", async () => {
-    const instanceTable = schema.instance(DOLLAR_INSTANCE).table(TABLE);
-    const cursor = instanceTable.changes().cursor();
-    try {
-      let isOpen = false;
-      const change = cursor.next().finally(() => {
-        isOpen = true;
-      });
-      change.catch(() => undefined);
-      for (let n = 0; !isOpen; n += 1) {
-        expect(n, "writes before the feed opens").to.be.below(PROBES);
-        const row = record(`${CHANGED_ID}-${n}`, DOLLAR_VALUE);
-        await instanceTable.insert(row).run();
-        await delay(RETRY_MS);
-      }
-      expect((await change).value).to.deep.include({ changeType: "added" });
-    } finally {
-      await cursor.return();
-      await instanceTable.delete().run();
-    }
   });
 });
