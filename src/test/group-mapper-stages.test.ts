@@ -2,21 +2,14 @@ import assert from "node:assert/strict";
 import type { Stream } from "@antelopejs/interface-database";
 import { CROSS_INSTANCE, Schema } from "@antelopejs/interface-database/schema";
 
+import { type Invoice, SAMPLE_INVOICES } from "./invoice-rows";
+
 const SCHEMA_ID = "group-mapper-stages";
 const FIRST = "first-tenant";
 const SECOND = "second-tenant";
 const LARGE = "large-tenant";
 const LARGE_ROWS = 110;
 const LARGE_NOTE_BYTES = 1_000_000;
-
-interface Invoice {
-  _id: string;
-  currency: string;
-  total: number;
-  updatedAt: number;
-  tags?: number[] | number | null;
-  note?: string;
-}
 
 const schema = new Schema<{ invoices: Invoice }>(SCHEMA_ID, {
   invoices: {
@@ -37,21 +30,7 @@ describe("group mapper stages before a reduction", () => {
   before(async () => {
     await schema.createInstance(FIRST).run();
     await schema.createInstance(SECOND).run();
-    await Invoices(FIRST)
-      .insert([
-        {
-          _id: "eur-500",
-          currency: "EUR",
-          total: 500,
-          updatedAt: 1,
-          tags: [1, 9],
-          note: "paid",
-        },
-        { _id: "eur-0-a", currency: "EUR", total: 0, updatedAt: 3, tags: [5] },
-        { _id: "eur-0-b", currency: "EUR", total: 0, updatedAt: 2, tags: [4] },
-        { _id: "usd-0", currency: "USD", total: 0, updatedAt: 4, tags: [0] },
-      ])
-      .run();
+    await Invoices(FIRST).insert(SAMPLE_INVOICES).run();
     await Invoices(SECOND)
       .insert([
         { _id: "gbp-7", currency: "GBP", total: 7, updatedAt: 6, tags: [] },
@@ -294,12 +273,20 @@ function orderCases() {
         first: rows.nth(0).key("_id"),
       }))
       .run();
-    assert.deepEqual(ByKey(result, "currency")[0], {
-      currency: "EUR",
-      byTags: ["eur-500", "eur-0-b", "eur-0-a"],
-      ids: ["eur-0-a", "eur-0-b", "eur-500"],
-      first: "eur-0-a",
-    });
+    assert.deepEqual(ByKey(result, "currency"), [
+      {
+        currency: "EUR",
+        byTags: ["eur-500", "eur-0-b", "eur-0-a"],
+        ids: ["eur-0-a", "eur-0-b", "eur-500"],
+        first: "eur-0-a",
+      },
+      {
+        currency: "USD",
+        byTags: ["usd-0"],
+        ids: ["usd-0"],
+        first: "usd-0",
+      },
+    ]);
   });
 
   it("nth past the first row skips the rows before it", async () => {
@@ -341,10 +328,10 @@ function orderCases() {
       }))
       .run();
     assert.deepEqual(top, ["eur-500", "eur-0-a", "eur-0-b"]);
-    assert.deepEqual(ByKey(result, "currency")[0], {
-      currency: "EUR",
-      ids: top,
-    });
+    assert.deepEqual(ByKey(result, "currency"), [
+      { currency: "EUR", ids: top },
+      { currency: "USD", ids: ["usd-0"] },
+    ]);
   });
 }
 

@@ -10,7 +10,6 @@ interface Row {
   _id: string;
   "a.b"?: string;
   a: { b: string };
-  other?: string;
 }
 
 const schema = new Schema<{ rows: Row }>(SCHEMA_ID, {

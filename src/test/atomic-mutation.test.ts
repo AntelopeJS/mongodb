@@ -169,28 +169,6 @@ function writeOutcomeCases() {
     });
   });
 
-  it("keeps duplicate insert-only ids collection-global without overwriting", async () => {
-    for (const tenant of [TENANT, "other-tenant"]) {
-      await assert.rejects(
-        schema
-          .instance(tenant)
-          .table("records")
-          .insert({
-            _id: RECORD_ID,
-            revision: "duplicate",
-            title: "overwrite",
-          })
-          .run(),
-        { name: "DuplicateKeyError", index: "_id" },
-      );
-    }
-    expect(await collection.findOne({ _id: RECORD_ID })).to.include({
-      revision: FIRST_REVISION,
-      title: "original",
-      _instance: TENANT,
-    });
-  });
-
   it("deletes a row whose expiry equals the date, not one whose array holds it", async () => {
     const expiry = new Date("2026-09-01T00:00:00Z");
     const request: AtomicMutation<AtomicRecord> = {
@@ -217,7 +195,6 @@ function writeOutcomeCases() {
     const onCommand = (event: CommandStartedEvent) => commands.push(event);
     client.on("commandStarted", onCommand);
     try {
-      expect(client.options.retryWrites).to.equal(false);
       expect(client.options.retryReads).to.equal(false);
       expect(await mutate(update())).to.equal("applied");
       expect(

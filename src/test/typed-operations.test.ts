@@ -14,7 +14,6 @@ interface Row {
   more: string[];
   age: number;
   bornAt: Date;
-  field: "name" | "suffix";
   low: number;
   high: number;
 }
@@ -28,7 +27,6 @@ const schema = new Schema<{ rows: Row }>(SCHEMA_ID, {
       more: "string[]",
       age: "number",
       bornAt: "date",
-      field: "string",
       low: "number",
       high: "number",
     },
@@ -53,7 +51,6 @@ function UseRows() {
         more: ["b"],
         age: 36,
         bornAt: new Date(BORN_AT),
-        field: "name",
         low: 0,
         high: 10_000,
       })

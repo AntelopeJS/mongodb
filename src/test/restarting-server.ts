@@ -1,7 +1,8 @@
 import diagnosticsChannel from "node:diagnostics_channel";
 import net from "node:net";
 
-import { isDocument, isString } from "../implementations/database/utils";
+import { isDocument } from "../implementations/database/utils";
+import { Listening } from "./probe-servers";
 
 const LOOPBACK = "127.0.0.1";
 const SOCKET_CHANNEL = "net.client.socket";
@@ -56,14 +57,7 @@ export class RestartingServer {
       this.relay(client),
     );
     this.server = server;
-    await new Promise<void>((resolve) =>
-      server.listen(this.port, LOOPBACK, resolve),
-    );
-    const address = server.address();
-    if (address === null || isString(address)) {
-      throw new Error("The server listens on no TCP port");
-    }
-    this.port = address.port;
+    this.port = await Listening(server, this.port);
   }
 
   /** Leaves, and answers what `send` answers when it runs at `moment` on the followed connection. */

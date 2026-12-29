@@ -41,12 +41,9 @@ describe("bookkeeping collection", () => {
     stubEmptyCollectionListing();
     sinon.stub(Db.prototype, "createCollection").rejects(failure);
 
-    let caught: unknown;
-    try {
-      await connection.EnsureBookkeepingCollection();
-    } catch (error) {
-      caught = error;
-    }
+    const caught = await connection
+      .EnsureBookkeepingCollection()
+      .catch((error: unknown) => error);
     expect(caught).to.equal(failure);
   });
 });

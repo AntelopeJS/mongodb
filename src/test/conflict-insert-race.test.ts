@@ -3,10 +3,6 @@ import { randomUUID } from "node:crypto";
 import { IsDuplicateKeyError } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import * as connection from "../connection";
-import { SchemaInitialized } from "../schema-initialization";
-import { collectionName } from "../implementations/database/utils";
-
 type Row = { _id: string } & Partial<Record<`writer${number}`, boolean>>;
 
 interface RowTables {
@@ -32,17 +28,8 @@ function writerRow(_id: string, writer: number): Row {
 }
 
 describe("insert with conflict: concurrent writers", () => {
-  let schema: Schema<RowTables>;
-
-  before(async () => {
-    const collection = await connection.GetCollection(
-      collectionName(SCHEMA_ID, TABLE),
-    );
-    await collection.drop().catch(() => undefined);
-    schema = new Schema<RowTables>(SCHEMA_ID, {
-      [TABLE]: { fields: {}, indexes: {} },
-    });
-    await SchemaInitialized(SCHEMA_ID);
+  const schema = new Schema<RowTables>(SCHEMA_ID, {
+    [TABLE]: { fields: {}, indexes: {} },
   });
 
   const rows = (tenant = TENANT) => schema.instance(tenant).table(TABLE);

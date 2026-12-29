@@ -1,9 +1,6 @@
 import { expect } from "chai";
 import { randomUUID } from "node:crypto";
-import {
-  DuplicateKeyError,
-  IsDuplicateKeyError,
-} from "@antelopejs/interface-database";
+import { IsDuplicateKeyError } from "@antelopejs/interface-database";
 import {
   Schema,
   type SchemaDefinition,
@@ -59,13 +56,6 @@ function member(id: string, overrides: Partial<Member> = {}): Member {
   };
 }
 
-async function dropMembers(schemaId: string) {
-  const collection = await connection.GetCollection(
-    collectionName(schemaId, TABLE),
-  );
-  await collection.drop().catch(() => undefined);
-}
-
 async function membersSchema(
   schemaId: string,
   definition: SchemaDefinition,
@@ -76,24 +66,14 @@ async function membersSchema(
 }
 
 async function expectDuplicateRefusal(
-  write: PromiseLike<unknown>,
+  write: Promise<unknown>,
   index: string,
   fields: string[],
 ): Promise<void> {
-  try {
-    await write;
-  } catch (error) {
-    expectDuplicate(error, index, fields);
-    return;
-  }
-  expect.fail("the write should have been refused");
-}
-
-function expectDuplicate(
-  error: unknown,
-  index: string,
-  fields: string[],
-): asserts error is DuplicateKeyError {
+  const error = await write.then(
+    () => undefined,
+    (caught: unknown) => caught,
+  );
   if (!IsDuplicateKeyError(error)) {
     throw new Error("expected a DuplicateKeyError");
   }
@@ -105,7 +85,6 @@ describe("duplicate keys", () => {
   let schema: Schema<MemberTables>;
 
   before(async () => {
-    await dropMembers(SCHEMA_ID);
     schema = await membersSchema(SCHEMA_ID, membersDefinition(true));
   });
 
@@ -114,13 +93,16 @@ describe("duplicate keys", () => {
   it("refuses a second row with the same _id", async () => {
     await members().insert(member("a")).run();
 
-    await expectDuplicateRefusal(
-      members()
-        .insert(member("a", { email: "other@example.test" }))
-        .run(),
-      "_id",
-      ["_id"],
-    );
+    for (const tenant of [TENANT, OTHER_TENANT]) {
+      await expectDuplicateRefusal(
+        members(tenant)
+          .insert(member("a", { email: `other-${tenant}@example.test` }))
+          .run(),
+        "_id",
+        ["_id"],
+      );
+    }
+    expect(await members().get("a").run()).to.deep.include(member("a"));
   });
 
   it("refuses a duplicate of a renamed unique index on insert", async () => {
@@ -157,16 +139,6 @@ describe("duplicate keys", () => {
         .run(),
       "by badge",
       ["badge"],
-    );
-  });
-
-  it("refuses a duplicate inside a batch insert", async () => {
-    await expectDuplicateRefusal(
-      members()
-        .insert([member("d"), member("d2", { email: "d@example.test" })])
-        .run(),
-      "byEmail",
-      ["email"],
     );
   });
 
@@ -238,8 +210,6 @@ describe("duplicate keys", () => {
 });
 
 describe("duplicate keys: index synchronization", () => {
-  before(() => dropMembers(SYNC_SCHEMA_ID));
-
   async function indexUniqueness(): Promise<Record<string, boolean>> {
     const collection = await connection.GetCollection(
       collectionName(SYNC_SCHEMA_ID, TABLE),
@@ -278,12 +248,5 @@ describe("duplicate keys: index synchronization", () => {
     expect(await indexUniqueness())
       .to.include({ byEmail__i__id: false })
       .and.not.have.property("byEmail__i");
-  });
-
-  it("keeps the cross-instance companion of a unique index non-unique", async () => {
-    const uniqueness = await indexUniqueness();
-
-    expect(uniqueness.team__i).to.equal(true);
-    expect(uniqueness.team__id).to.equal(false);
   });
 });

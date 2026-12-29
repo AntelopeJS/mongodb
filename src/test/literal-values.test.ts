@@ -1,12 +1,6 @@
 import { expect } from "chai";
 import { ValueProxy } from "@antelopejs/interface-database";
-import {
-  Schema,
-  type SchemaDefinition,
-} from "@antelopejs/interface-database/schema";
-
-import * as connection from "../connection";
-import { collectionName } from "../implementations/database/utils";
+import { Schema } from "@antelopejs/interface-database/schema";
 
 interface LiteralRecord {
   _id: string;
@@ -37,7 +31,7 @@ const DOLLAR_TAG = "$tag";
 const PLAIN_VALUE = "plain";
 const INITIAL_COUNT = 1;
 
-const definition: SchemaDefinition = {
+const schema = new Schema<LiteralTables>(SCHEMA_ID, {
   [TABLE]: {
     fields: {},
     indexes: {
@@ -45,7 +39,7 @@ const definition: SchemaDefinition = {
       pair: { fields: ["label", "other"] },
     },
   },
-};
+});
 
 function record(id: string, label: string): LiteralRecord {
   return {
@@ -66,28 +60,11 @@ function ids(documents: LiteralRecord[]): string[] {
   return documents.map((document) => document._id).sort();
 }
 
-let schema: Schema<LiteralTables>;
-let schemaSetup: Promise<Schema<LiteralTables>> | undefined;
-
-async function createSchema(): Promise<Schema<LiteralTables>> {
-  const collection = await connection.GetCollection(
-    collectionName(SCHEMA_ID, TABLE),
-  );
-  await collection.drop().catch(() => undefined);
-  await connection.InitializeSchema(SCHEMA_ID, definition);
-  return new Schema<LiteralTables>(SCHEMA_ID, definition);
-}
-
 function table() {
   return schema.instance(TENANT).table(TABLE);
 }
 
 function seedRecords() {
-  before(async () => {
-    schemaSetup ??= createSchema();
-    schema = await schemaSetup;
-  });
-
   beforeEach(async () => {
     await table().delete().run();
     await table()
@@ -170,11 +147,11 @@ describe("$-prefixed string values: writes", () => {
 
   it("keeps $-prefixed keys of updated documents", async () => {
     await table()
-      .get(RECORD_ID)
+      .get(DOLLAR_ID)
       .update({ nested: { $set: DOLLAR_VALUE } })
       .run();
 
-    const stored = await table().get(RECORD_ID).run();
+    const stored = await table().get(DOLLAR_ID).run();
     expect(stored?.nested).to.deep.equal({ $set: DOLLAR_VALUE });
   });
 });
@@ -186,13 +163,6 @@ describe("$-prefixed string values: selections", () => {
     const found = await table().get(DOLLAR_ID).run();
 
     expect(found?._id).to.equal(DOLLAR_ID);
-  });
-
-  it("updates a document selected by a $-prefixed primary key", async () => {
-    await table().get(DOLLAR_ID).update({ label: DOLLAR_VALUE }).run();
-
-    const stored = await table().get(DOLLAR_ID).run();
-    expect(stored?.label).to.equal(DOLLAR_VALUE);
   });
 
   it("gets documents by $-prefixed index values", async () => {

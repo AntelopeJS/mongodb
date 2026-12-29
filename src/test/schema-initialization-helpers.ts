@@ -36,9 +36,7 @@ export function useFakeGlobalTimeouts(): sinon.SinonFakeTimers {
   return clock;
 }
 
-export function waitForNextTurn(): Promise<void> {
-  return new Promise((resolve) => setImmediate(resolve));
-}
+export { setImmediate as waitForNextTurn } from "node:timers/promises";
 
 export function getConnectionUrl(client: MongoClient): string {
   const hosts = client.options.hosts.join(",");

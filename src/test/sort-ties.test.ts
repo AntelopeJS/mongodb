@@ -178,7 +178,6 @@ const TICKET_SORTS: TicketSort[] = [
 
 describe("pages of rows that share the sorted value", () => {
   before(async () => {
-    await schema.createInstance().run();
     await Tickets().insert(tickets).run();
     for (const [instance, rows] of badgeInstances.entries()) {
       const instanceId = `badges-${instance}`;

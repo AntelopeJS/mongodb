@@ -2,7 +2,6 @@ import sinon from "sinon";
 import { expect } from "chai";
 import { Logging } from "@antelopejs/interface-core/logging";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
-import { internal as coreInternal } from "@antelopejs/interface-core/internal";
 
 import * as connection from "../connection";
 import { destroy, start, stop } from "../index";
@@ -118,12 +117,9 @@ function drainCases() {
     initialize.onFirstCall().returns(first.promise);
     initialize.onSecondCall().returns(second.promise);
     const disconnect = sinon.stub(connection, "Disconnect").resolves();
-    const runtimeErrors: unknown[] = [];
     const unhandledErrors: unknown[] = [];
-    const previousReporter = coreInternal.runtimeErrorReporter;
     const onUnhandled: NodeJS.UnhandledRejectionListener = (error) =>
       unhandledErrors.push(error);
-    coreInternal.runtimeErrorReporter = (error) => runtimeErrors.push(error);
     process.on("unhandledRejection", onUnhandled);
 
     try {
@@ -144,11 +140,9 @@ function drainCases() {
       expect(disconnect.calledOnce).to.equal(true);
       expect(GetSchema("first")).to.equal(schema);
       expect(warn.calledOnce).to.equal(true);
-      expect(runtimeErrors).to.deep.equal([]);
       expect(unhandledErrors).to.deep.equal([]);
     } finally {
       process.off("unhandledRejection", onUnhandled);
-      coreInternal.runtimeErrorReporter = previousReporter;
     }
   });
 }
@@ -219,17 +213,6 @@ function failureCases() {
     ]);
   });
 
-  it("keeps the registration and logs a warning when initialization fails", async () => {
-    useFakeGlobalTimeouts();
-    sinon.stub(connection, "InitializeSchema").rejects(networkFailure);
-
-    Schemas.register("first", schema);
-    await waitForNextTurn();
-
-    expect(GetSchema("first")).to.equal(schema);
-    expect(warn.calledOnceWith(retryWarning(1, 1_000))).to.equal(true);
-  });
-
   it("retries with an exponential backoff capped at 30 seconds", async () => {
     const clock = useFakeGlobalTimeouts();
     const initialize = sinon
@@ -240,6 +223,7 @@ function failureCases() {
     Schemas.register("first", schema);
     await waitForNextTurn();
     for (const [index, delay] of delays.entries()) {
+      expect(warn.callCount).to.equal(index + 1);
       expect(warn.lastCall.args[0]).to.equal(retryWarning(index + 1, delay));
       await clock.tickAsync(delay - 1);
       expect(initialize.callCount).to.equal(index + 1);

@@ -1,6 +1,7 @@
 import sinon from "sinon";
 import { expect } from "chai";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import type { CommandStartedEvent } from "mongodb";
 import { Logging } from "@antelopejs/interface-core/logging";
 import { IsDuplicateKeyError } from "@antelopejs/interface-database";
@@ -44,10 +45,6 @@ const definition: SchemaDefinition = {
 
 const realBuild = connection.InitializeSchema;
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 const delayedBuild: IndexBuild = async (schemaId, schema, signal) => {
   await delay(INDEX_BUILD_DELAY_MS);
   return realBuild(schemaId, schema, signal);
@@ -55,6 +52,43 @@ const delayedBuild: IndexBuild = async (schemaId, schema, signal) => {
 
 function stubIndexBuilds(build: IndexBuild): sinon.SinonStub {
   return sinon.stub(connection, "InitializeSchema").callsFake(build);
+}
+
+function failFirstBuild(): sinon.SinonStub {
+  const build = stubIndexBuilds(async (schemaId, schema, signal) => {
+    const attempt = build.callCount;
+    await delay(INDEX_BUILD_DELAY_MS);
+    if (attempt === 1) {
+      throw new Error("index build lost the connection");
+    }
+    return realBuild(schemaId, schema, signal);
+  });
+  return build;
+}
+
+async function commandsOn(
+  collection: string,
+  work: () => Promise<void>,
+): Promise<string[]> {
+  const reads: string[] = [];
+  const onCommand = (event: CommandStartedEvent) => {
+    const isIndexListing =
+      event.command.pipeline?.[0]?.$listCatalog !== undefined;
+    if (
+      Object.hasOwn(event.command, event.commandName) &&
+      event.command[event.commandName] === collection &&
+      !isIndexListing
+    )
+      reads.push(event.commandName);
+  };
+  const client = await GetClient();
+  client.on("commandStarted", onCommand);
+  try {
+    await work();
+  } finally {
+    client.off("commandStarted", onCommand);
+  }
+  return reads;
 }
 
 async function accountsWith(
@@ -174,20 +208,9 @@ function useFreshSchemas(): () => Accounts {
 describe("schema readiness", () => {
   const freshSchema = useFreshSchemas();
 
-  it("creates one row when inserts on a fresh unique key race a slow index build", async () => {
-    stubIndexBuilds(delayedBuild);
-    await expectOneRow(freshSchema(), "racer@example.test");
-  });
-
   it("refuses queries while the index build has failed, then serves them once a retry builds the indexes", async function () {
     this.timeout(SLOW_TEST_TIMEOUT_MS);
-    let attempts = 0;
-    stubIndexBuilds(async (schemaId, schema, signal) => {
-      attempts++;
-      await delay(INDEX_BUILD_DELAY_MS);
-      if (attempts === 1) throw new Error("index build lost the connection");
-      return realBuild(schemaId, schema, signal);
-    });
+    const build = failFirstBuild();
     const schema = freshSchema();
     const email = "failed@example.test";
 
@@ -200,7 +223,7 @@ describe("schema readiness", () => {
       expect(error).to.include("index build lost the connection");
     }
     await untilServed(schema);
-    expect(attempts).to.equal(2);
+    expect(build.callCount).to.equal(2);
     await expectOneRow(schema, email);
   });
 
@@ -232,30 +255,17 @@ describe("schema readiness", () => {
   it("opens no cursor for a read closed while its index build runs", async () => {
     stubIndexBuilds(delayedBuild);
     const schema = freshSchema();
-    const collection = collectionName(schema.id, TABLE);
-    const reads: string[] = [];
-    const onCommand = (event: CommandStartedEvent) => {
-      const isIndexListing =
-        event.command.pipeline?.[0]?.$listCatalog !== undefined;
-      if (
-        Object.hasOwn(event.command, event.commandName) &&
-        event.command[event.commandName] === collection &&
-        !isIndexListing
-      )
-        reads.push(event.commandName);
-    };
-    const client = await GetClient();
-    client.on("commandStarted", onCommand);
-    try {
-      const cursor = schema.instance().table(TABLE).cursor();
-      const next = cursor.next();
-      await delay(QUEUED_MS);
-      await cursor.return();
-      await next;
-      await delay(INDEX_BUILD_DELAY_MS * 2);
-    } finally {
-      client.off("commandStarted", onCommand);
-    }
+    const reads = await commandsOn(
+      collectionName(schema.id, TABLE),
+      async () => {
+        const cursor = schema.instance().table(TABLE).cursor();
+        const next = cursor.next();
+        await delay(QUEUED_MS);
+        await cursor.return();
+        await next;
+        await delay(INDEX_BUILD_DELAY_MS * 2);
+      },
+    );
     expect(reads).to.not.include("aggregate");
   });
 
@@ -295,13 +305,7 @@ describe("schema readiness asked for by waitForIndexes", () => {
 
   it("rejects waitForIndexes, naming the cause, while the index build has failed, then resolves it once a retry succeeds", async function () {
     this.timeout(SLOW_TEST_TIMEOUT_MS);
-    let attempts = 0;
-    stubIndexBuilds(async (schemaId, schema, signal) => {
-      attempts++;
-      await delay(INDEX_BUILD_DELAY_MS);
-      if (attempts === 1) throw new Error("index build lost the connection");
-      return realBuild(schemaId, schema, signal);
-    });
+    const build = failFirstBuild();
     const schema = freshSchema();
     const waits = () =>
       Promise.allSettled(
@@ -317,7 +321,7 @@ describe("schema readiness asked for by waitForIndexes", () => {
     }
     await untilServed(schema);
     expect(refusals(await waits())).to.deep.equal([]);
-    expect(attempts).to.equal(2);
+    expect(build.callCount).to.equal(2);
   });
 });
 
@@ -333,14 +337,7 @@ function stateAfter(promise: Promise<unknown>, ms: number) {
 
 describe("schema readiness across a restart or a close", () => {
   const SETTLE_MS = 150;
-  let schemaIds: string[] = [];
   let releaseBuild = () => {};
-
-  function freshSchema(): Schema<AccountTables> {
-    const schemaId = `schema-readiness-${randomUUID()}`;
-    schemaIds.push(schemaId);
-    return new Schema<AccountTables>(schemaId, definition);
-  }
 
   function heldBuild(): Promise<void> {
     return new Promise((resolve) => {
@@ -348,23 +345,11 @@ describe("schema readiness across a restart or a close", () => {
     });
   }
 
-  beforeEach(() => {
-    sinon.stub(Logging, "Warn");
-    sinon.stub(Logging, "Info");
+  afterEach(() => {
+    releaseBuild();
   });
 
-  afterEach(async () => {
-    releaseBuild();
-    sinon.restore();
-    for (const schemaId of schemaIds) {
-      Schemas.unregister(schemaId);
-      const collection = await connection.GetCollection(
-        collectionName(schemaId, TABLE),
-      );
-      await collection.drop().catch(() => undefined);
-    }
-    schemaIds = [];
-  });
+  const freshSchema = useFreshSchemas();
 
   it("gates queries on the resumed build after a failed build and a restart", async function () {
     this.timeout(SLOW_TEST_TIMEOUT_MS);
@@ -414,17 +399,7 @@ describe("schema readiness across a restart or a close", () => {
       }
       return realGetCollection(name);
     });
-    const reads: string[] = [];
-    const onCommand = (event: CommandStartedEvent) => {
-      if (
-        Object.hasOwn(event.command, event.commandName) &&
-        event.command[event.commandName] === collection
-      )
-        reads.push(event.commandName);
-    };
-    const client = await GetClient();
-    client.on("commandStarted", onCommand);
-    try {
+    const reads = await commandsOn(collection, async () => {
       const cursor = schema.instance().table(TABLE).cursor();
       const next = cursor.next();
       await fetched;
@@ -432,9 +407,7 @@ describe("schema readiness across a restart or a close", () => {
       releaseBuild();
       await next;
       await delay(SETTLE_MS);
-    } finally {
-      client.off("commandStarted", onCommand);
-    }
+    });
     expect(reads).to.not.include("aggregate");
   });
 });

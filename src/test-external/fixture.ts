@@ -408,3 +408,17 @@ export async function AdminClient(): Promise<MongoClient> {
   }
   return MongoClient.connect(url);
 }
+
+/** Returns `uri` with `user`, `password` and `authSource` set for signing in. */
+export function WithAccount(
+  uri: string,
+  user: string,
+  password: string,
+  authSource: string,
+): string {
+  const target = new URL(uri);
+  target.username = user;
+  target.password = password;
+  target.searchParams.set("authSource", authSource);
+  return target.toString();
+}
