@@ -1,6 +1,8 @@
 import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
+import { useInstanceRows } from "./instance-hooks";
+
 interface Row {
   _id: string;
   name?: string;
@@ -17,19 +19,10 @@ const schema = new Schema<{ rows: Row }>("empty-answers", {
 const rows = () => schema.instance(INSTANCE).table("rows");
 
 describe("a query that meets no row", () => {
-  before(async () => {
-    await schema.createInstance(INSTANCE).run();
-    await rows()
-      .insert([
-        { _id: "a", name: "A" },
-        { _id: "b", ref: "a", n: 2 },
-      ])
-      .run();
-  });
-
-  after(async () => {
-    await schema.destroyInstance(INSTANCE).run();
-  });
+  useInstanceRows(schema, INSTANCE, "rows", [
+    { _id: "a", name: "A" },
+    { _id: "b", ref: "a", n: 2 },
+  ]);
 
   it("answers the default of a row that does not exist", async () => {
     const guest = { _id: "guest", name: "Guest" };

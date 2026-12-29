@@ -4,7 +4,7 @@ import { IsDuplicateKeyError } from "@antelopejs/interface-database";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { ExternalWriteError } from "../implementations/database/external-errors";
-import { type ErpTables, RegisterErp } from "./erp";
+import { type ErpTables, Refusal, RegisterErp } from "./erp";
 import {
   AdminClient,
   CLIENT_DATABASE,
@@ -24,50 +24,19 @@ function Table(name: string) {
   return erp.instance().table(name);
 }
 
+function Collection(name: string) {
+  return admin.db(CLIENT_DATABASE).collection(name);
+}
+
 function Stored(collection: string, id: ObjectId): Promise<Document | null> {
-  return admin.db(CLIENT_DATABASE).collection(collection).findOne({ _id: id });
+  return Collection(collection).findOne({ _id: id }, { promoteValues: false });
 }
 
 function Canonical(document: Document | null): string {
   return BSON.EJSON.stringify(document, CANONICAL);
 }
 
-function CanonicalField(
-  document: Document | null | undefined,
-  field: string,
-): string {
-  return BSON.EJSON.stringify(
-    document && Object.hasOwn(document, field) ? document[field] : undefined,
-    CANONICAL,
-  );
-}
-
-async function Refusal<T>(work: () => PromiseLike<T>): Promise<Error> {
-  try {
-    await work();
-  } catch (error) {
-    if (error instanceof Error) {
-      return error;
-    }
-  }
-  throw new Error("the write was expected to be refused");
-}
-
-async function WritesTo(collection: string): Promise<number> {
-  return admin
-    .db(CLIENT_DATABASE)
-    .collection("system.profile")
-    .countDocuments({
-      user: `${WRITER_USER}@${CLIENT_DATABASE}`,
-      ns: `${CLIENT_DATABASE}.${collection}`,
-      op: { $in: ["insert", "update", "remove"] },
-    });
-}
-
-describe("writing back what an external collection answered", () => {
-  const customer = CustomerId(91);
-  const order = OrderId(30);
-
+function UseErp() {
   before(async () => {
     erp = await RegisterErp();
     admin = await AdminClient();
@@ -76,6 +45,21 @@ describe("writing back what an external collection answered", () => {
   after(async () => {
     await admin.close();
   });
+}
+
+async function WritesTo(collection: string): Promise<number> {
+  return Collection("system.profile").countDocuments({
+    user: `${WRITER_USER}@${CLIENT_DATABASE}`,
+    ns: `${CLIENT_DATABASE}.${collection}`,
+    op: { $in: ["insert", "update", "remove"] },
+  });
+}
+
+describe("writing back what an external collection answered", () => {
+  const customer = CustomerId(91);
+  const order = OrderId(30);
+
+  UseErp();
 
   it("changes nothing when a whole read row comes back unedited, Long, Decimal128 and ObjectId included", async () => {
     const before = Canonical(await Stored("customers", customer));
@@ -113,8 +97,8 @@ describe("writing back what an external collection answered", () => {
       .run();
     const customerAfter = await Stored("customers", customer);
     expect(customerAfter?.phone).to.equal(customerBefore?.phone);
-    expect(CanonicalField(customerAfter, "points")).to.equal(
-      CanonicalField(customerBefore, "points"),
+    expect(BSON.EJSON.stringify(customerAfter?.points, CANONICAL)).to.equal(
+      BSON.EJSON.stringify(customerBefore?.points, CANONICAL),
     );
   });
 
@@ -132,16 +116,19 @@ describe("writing back what an external collection answered", () => {
   });
 
   it("ignores an object field on update, rather than writing back what a read altered", async () => {
-    const before = CanonicalField(
-      await Stored("customers", customer),
-      "address",
+    const before = BSON.EJSON.stringify(
+      (await Stored("customers", customer))?.address,
+      CANONICAL,
     );
     await Table("customers")
       .get(customer.toHexString())
       .update({ address: { city: "Nowhere" } })
       .run();
     expect(
-      CanonicalField(await Stored("customers", customer), "address"),
+      BSON.EJSON.stringify(
+        (await Stored("customers", customer))?.address,
+        CANONICAL,
+      ),
     ).to.equal(before);
   });
 
@@ -169,21 +156,12 @@ describe("writing a slice of an external collection", () => {
   }
 
   function StoredPaged() {
-    return admin
-      .db(CLIENT_DATABASE)
-      .collection("orders")
+    return Collection("orders")
       .find({ _id: { $in: ids.map((id) => new ObjectId(id)) } })
       .toArray();
   }
 
-  before(async () => {
-    erp = await RegisterErp();
-    admin = await AdminClient();
-  });
-
-  after(async () => {
-    await admin.close();
-  });
+  UseErp();
 
   beforeEach(async () => {
     ids = await Table("orders")
@@ -198,10 +176,9 @@ describe("writing a slice of an external collection", () => {
   });
 
   afterEach(async () => {
-    await admin
-      .db(CLIENT_DATABASE)
-      .collection("orders")
-      .deleteMany({ _id: { $in: ids.map((id) => new ObjectId(id)) } });
+    await Collection("orders").deleteMany({
+      _id: { $in: ids.map((id) => new ObjectId(id)) },
+    });
   });
 
   for (const { offset, count, picked } of PAGES) {
@@ -243,14 +220,7 @@ describe("writing a slice of an external collection", () => {
 });
 
 describe("inserting into an external collection", () => {
-  before(async () => {
-    erp = await RegisterErp();
-    admin = await AdminClient();
-  });
-
-  after(async () => {
-    await admin.close();
-  });
+  UseErp();
 
   it("generates ObjectIds and answers their hex in input order", async () => {
     const values = Array.from({ length: BULK_SIZE }, (_, index) => ({
@@ -259,9 +229,7 @@ describe("inserting into an external collection", () => {
     }));
     const ids = await Table("customers").insert(values).run();
     expect(ids).to.have.length(BULK_SIZE);
-    const stored = await admin
-      .db(CLIENT_DATABASE)
-      .collection("customers")
+    const stored = await Collection("customers")
       .find({ _id: { $in: ids.map((id) => new ObjectId(id)) } })
       .toArray();
     const names = new Map(
@@ -295,10 +263,7 @@ describe("inserting into an external collection", () => {
     const stored = await Stored("orders", new ObjectId(id));
     expect(stored?.customerId).to.be.instanceOf(ObjectId);
     expect(stored?.total?._bsontype).to.equal("Decimal128");
-    await admin
-      .db(CLIENT_DATABASE)
-      .collection("orders")
-      .deleteOne({ _id: new ObjectId(id) });
+    await Collection("orders").deleteOne({ _id: new ObjectId(id) });
   });
 
   it("upserts on conflict through the write-back guard, keeping undeclared fields", async () => {
@@ -314,8 +279,8 @@ describe("inserting into an external collection", () => {
     const after = await Stored("customers", customer);
     expect(after).to.include({ name: "Upserted 14" });
     expect(after?.phone).to.equal(before?.phone);
-    expect(CanonicalField(after, "points")).to.equal(
-      CanonicalField(before, "points"),
+    expect(BSON.EJSON.stringify(after?.points, CANONICAL)).to.equal(
+      BSON.EJSON.stringify(before?.points, CANONICAL),
     );
   });
 
@@ -341,10 +306,10 @@ describe("inserting into an external collection", () => {
     const [id] = await Table("customers")
       .insert({ name: "Scored", score: 4 })
       .run();
-    const stored = await admin
-      .db(CLIENT_DATABASE)
-      .collection("customers")
-      .countDocuments({ _id: new ObjectId(id), score: { $type: "double" } });
+    const stored = await Collection("customers").countDocuments({
+      _id: new ObjectId(id),
+      score: { $type: "double" },
+    });
     expect(stored).to.equal(1);
   });
 
@@ -359,14 +324,7 @@ describe("inserting into an external collection", () => {
 describe("what an external write refuses", () => {
   const customer = CustomerId(5).toHexString();
 
-  before(async () => {
-    erp = await RegisterErp();
-    admin = await AdminClient();
-  });
-
-  after(async () => {
-    await admin.close();
-  });
+  UseErp();
 
   for (const key of ["phone", "_internal"]) {
     it(`refuses the undeclared key ${key} by name`, async () => {
@@ -407,7 +365,7 @@ describe("what an external write refuses", () => {
   it("writes a fraction into a Long field as a double rather than refuse it", async () => {
     await Table("customers").get(customer).update({ points: 1.5 }).run();
     const stored = await Stored("customers", new ObjectId(customer));
-    expect(CanonicalField(stored, "points")).to.equal(
+    expect(BSON.EJSON.stringify(stored?.points, CANONICAL)).to.equal(
       '{"$numberDouble":"1.5"}',
     );
   });
@@ -461,32 +419,27 @@ describe("what an external write refuses", () => {
 });
 
 describe("replacing a document of an external collection", () => {
-  const customer = CustomerId(11);
+  const customer = CustomerId(77);
 
-  before(async () => {
-    erp = await RegisterErp();
-    admin = await AdminClient();
-  });
-
-  after(async () => {
-    await admin.close();
-  });
+  UseErp();
 
   it("removes the declared fields left out and keeps the undeclared and the read-only ones", async () => {
     const before = await Stored("customers", customer);
     const row = await Table("customers").get(customer.toHexString()).run();
     const replaced = await Table("customers")
       .get(customer.toHexString())
-      .replace({ name: "Replaced 11", email: row?.email ?? null })
+      .replace({ name: "Replaced 77", email: row?.email ?? null })
       .run();
     expect(replaced).to.equal(1);
     const after = await Stored("customers", customer);
     expect(after).to.not.have.property("segment");
     expect(after).to.not.have.property("points");
-    expect(after).to.include({ name: "Replaced 11" });
+    expect(after).to.include({ name: "Replaced 77" });
     expect(after?.email).to.equal(before?.email);
-    expect(CanonicalField(after, "address")).to.equal(
-      CanonicalField(before, "address"),
+    expect(before?.phone).to.be.a("string");
+    expect(after?.phone).to.equal(before?.phone);
+    expect(BSON.EJSON.stringify(after?.address, CANONICAL)).to.equal(
+      BSON.EJSON.stringify(before?.address, CANONICAL),
     );
   });
 });

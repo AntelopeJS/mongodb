@@ -6,6 +6,7 @@ import {
   PRICED_TABLE,
   type PricedRow,
 } from "./field-name-cases";
+import { useInstanceRows } from "./instance-hooks";
 
 const INSTANCE = "one";
 
@@ -18,14 +19,7 @@ function Rows() {
 }
 
 describe("a record with a field name such as $price", () => {
-  before(async () => {
-    await schema.createInstance(INSTANCE).run();
-    await Rows().insert(PRICED_ROWS).run();
-  });
-
-  after(async () => {
-    await schema.destroyInstance(INSTANCE).run();
-  });
+  useInstanceRows(schema, INSTANCE, "priced", PRICED_ROWS);
 
   FieldNameCases(Rows);
 });

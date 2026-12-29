@@ -13,6 +13,10 @@ const BEYOND_INT32 = 2 ** 40;
 const HEAVY = "heavy-group";
 const HEAVY_ROWS = 9;
 const HEAVY_NOTE = "n".repeat(1_000_000);
+const HEAVY_NOTES = Array.from(
+  { length: HEAVY_ROWS },
+  (_, at) => `${at}:${HEAVY_NOTE}`,
+);
 
 interface Reading {
   _id: string;
@@ -55,11 +59,11 @@ describe("group mapper limits", function () {
     await schema.createInstance(HEAVY).run();
     await Readings(HEAVY)
       .insert(
-        Array.from({ length: HEAVY_ROWS }, (_, at) => ({
+        HEAVY_NOTES.map((note, at) => ({
           _id: `heavy-${at}`,
           g: "one",
           k: at,
-          note: HEAVY_NOTE,
+          note,
         })),
       )
       .run();
@@ -120,10 +124,8 @@ describe("group mapper limits", function () {
       .map((row) => row.merge({ k: 0 }))
       .group("g", (rows) => rows.map((row) => row.key("note")))
       .run();
-    assert.deepEqual(
-      result.map((note) => note?.length),
-      Array.from({ length: HEAVY_ROWS }, () => HEAVY_NOTE.length),
-    );
+    assert.equal(result.length, HEAVY_ROWS);
+    assert.deepEqual(new Set(result), new Set(HEAVY_NOTES));
   });
 
   it("a slice whose count is past 32 bits answers every row, as a top-level slice does", async () => {

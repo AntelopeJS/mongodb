@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
+import { useInstanceRows } from "./instance-hooks";
+
 const SCHEMA_ID = "dotted-field-key";
 const INSTANCE = "one";
 const DOTTED = "a.b";
@@ -21,20 +23,11 @@ function Rows() {
 }
 
 describe("key on a top-level field whose name holds a dot", () => {
-  before(async () => {
-    await schema.createInstance(INSTANCE).run();
-    await Rows()
-      .insert([
-        { _id: "one", "a.b": "flat-one", a: { b: "nested-one" } },
-        { _id: "two", "a.b": "flat-two", a: { b: "nested-two" } },
-        { _id: "three", a: { b: "nested-three" } },
-      ])
-      .run();
-  });
-
-  after(async () => {
-    await schema.destroyInstance(INSTANCE).run();
-  });
+  useInstanceRows(schema, INSTANCE, "rows", [
+    { _id: "one", "a.b": "flat-one", a: { b: "nested-one" } },
+    { _id: "two", "a.b": "flat-two", a: { b: "nested-two" } },
+    { _id: "three", a: { b: "nested-three" } },
+  ]);
 
   it("a key stage reads the flat field, not the nested path", async () => {
     assert.deepEqual(await Rows().orderBy("_id").key(DOTTED, "none").run(), [

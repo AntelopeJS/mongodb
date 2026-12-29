@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
+import { useInstanceRows } from "./instance-hooks";
+
 const SCHEMA_ID = "match-mixed-types";
 const INSTANCE = "one";
 
@@ -19,26 +21,17 @@ function Rows() {
 }
 
 describe("match on a column holding text and non-text cells", () => {
-  before(async () => {
-    await schema.createInstance(INSTANCE).run();
-    await Rows()
-      .insert([
-        { _id: "text-hit", label: "alpha" },
-        { _id: "text-miss", label: "beta" },
-        { _id: "number", label: 42 },
-        { _id: "boolean", label: true },
-        { _id: "object", label: { name: "alpha" } },
-        { _id: "array", label: ["alpha"] },
-        { _id: "date", label: new Date(0) },
-        { _id: "null", label: null },
-        { _id: "missing" },
-      ])
-      .run();
-  });
-
-  after(async () => {
-    await schema.destroyInstance(INSTANCE).run();
-  });
+  useInstanceRows(schema, INSTANCE, "rows", [
+    { _id: "text-hit", label: "alpha" },
+    { _id: "text-miss", label: "beta" },
+    { _id: "number", label: 42 },
+    { _id: "boolean", label: true },
+    { _id: "object", label: { name: "alpha" } },
+    { _id: "array", label: ["alpha"] },
+    { _id: "date", label: new Date(0) },
+    { _id: "null", label: null },
+    { _id: "missing" },
+  ]);
 
   it("a constant array receiver answers false", async () => {
     assert.deepEqual(

@@ -1,13 +1,23 @@
-import type { Document } from "mongodb";
+import { expect } from "chai";
+import type { Document, MongoClient } from "mongodb";
 import {
   Schema,
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
 import { SchemaInitialized } from "../schema-initialization";
-import { AdminClient, CLIENT_DATABASE } from "./fixture";
+import { AdminClient, CLIENT_DATABASE, WRITER_USER } from "./fixture";
 
 const ERP = "erp";
+const STRUCTURE_COMMANDS = [
+  "create",
+  "collMod",
+  "createIndexes",
+  "dropIndexes",
+  "drop",
+  "dropDatabase",
+];
+const WRITE_OPERATIONS = ["insert", "update", "remove"];
 
 /**
  * The fixture declared as a generator writes it from the catalog: native names, `_id` on each
@@ -62,8 +72,6 @@ const ERP_DEFINITION: SchemaDefinition = {
     fields: {
       _id: "string",
       orderRef: "string",
-      amount: "number",
-      issuedOn: "date",
     },
     indexes: {},
   },
@@ -71,13 +79,11 @@ const ERP_DEFINITION: SchemaDefinition = {
     fields: {
       _id: "string",
       name: "string",
-      country: "string",
-      rating: "number",
     },
     indexes: {},
   },
   order_lines: {
-    fields: { _id: "string", sku: "string", qty: "number" },
+    fields: { _id: "string", sku: "string" },
     indexes: {},
   },
   mixed_ids: { fields: { v: "string" }, indexes: {} },
@@ -104,7 +110,7 @@ interface ErpObject {
   [field: string]: string | number;
 }
 
-export interface ErpRow {
+interface ErpRow {
   [field: string]: ErpValue;
 }
 
@@ -148,4 +154,34 @@ export async function NativeCount(
     { $count: "n" },
   ]);
   return Number(counted?.n ?? 0);
+}
+
+/** Runs `work` and returns the `Error` it rejects with, throwing if it resolves instead. */
+export async function Refusal<T>(work: () => PromiseLike<T>): Promise<Error> {
+  try {
+    await work();
+  } catch (error) {
+    if (error instanceof Error) {
+      return error;
+    }
+  }
+  throw new Error("the operation was expected to be refused");
+}
+
+/** Asserts the profiler recorded commands from the module, none of them a write or structure command. */
+export async function AssertReadOnlyCommands(
+  admin: MongoClient,
+): Promise<void> {
+  const commands = await admin
+    .db(CLIENT_DATABASE)
+    .collection("system.profile")
+    .find({ user: `${WRITER_USER}@${CLIENT_DATABASE}` })
+    .toArray();
+  const offending = commands.filter(
+    (entry) =>
+      WRITE_OPERATIONS.some((operation) => operation === entry.op) ||
+      STRUCTURE_COMMANDS.some((name) => entry.command?.[name] !== undefined),
+  );
+  expect(commands.length).to.be.greaterThan(0);
+  expect(offending).to.deep.equal([]);
 }

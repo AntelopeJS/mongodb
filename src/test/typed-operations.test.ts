@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
+import { useInstanceRows } from "./instance-hooks";
+
 const SCHEMA_ID = "typed-operations";
 const INSTANCE = "one";
 const BORN_AT = 5000;
@@ -40,25 +42,16 @@ function Rows() {
 
 /** Creates the instance and its one row before a describe's tests, and destroys it after. */
 function UseRows() {
-  before(async () => {
-    await schema.createInstance(INSTANCE).run();
-    await Rows()
-      .insert({
-        _id: "ada",
-        name: "ada",
-        suffix: "!",
-        tags: ["a"],
-        more: ["b"],
-        age: 36,
-        bornAt: new Date(BORN_AT),
-        low: 0,
-        high: 10_000,
-      })
-      .run();
-  });
-
-  after(async () => {
-    await schema.destroyInstance(INSTANCE).run();
+  useInstanceRows(schema, INSTANCE, "rows", {
+    _id: "ada",
+    name: "ada",
+    suffix: "!",
+    tags: ["a"],
+    more: ["b"],
+    age: 36,
+    bornAt: new Date(BORN_AT),
+    low: 0,
+    high: 10_000,
   });
 }
 

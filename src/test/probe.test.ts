@@ -11,6 +11,7 @@ import { probe } from "../probe";
 import {
   ClosedPort,
   LAUNCH_TIMEOUT_MS,
+  ProbeUrl,
   SecretOf,
   StartRelay,
   type Stall,
@@ -60,10 +61,6 @@ function RootUrl(): string {
 
 function OpenUrl(database: string, port = PortOf(open)): string {
   return `mongodb://127.0.0.1:${port}/${database}`;
-}
-
-function Probe(url: string, timeoutMs = TIMEOUT_MS): Promise<ProbeAnswer> {
-  return probe({ url, timeoutMs, signal: new AbortController().signal });
 }
 
 /** The answer without its measured latency, which must be a whole number of milliseconds. */
@@ -200,7 +197,7 @@ async function WithFailingListing(
 
 function AccountCases() {
   it("answers read access and no write access to an account that may only find", async () => {
-    expect(Measured(await Probe(UrlOf("reader")))).to.deep.equal({
+    expect(Measured(await ProbeUrl(UrlOf("reader")))).to.deep.equal({
       outcome: "signed-in",
       user: "reader",
       canRead: true,
@@ -209,25 +206,25 @@ function AccountCases() {
   });
 
   it("answers write access to an account that may write", async () => {
-    expect(Measured(await Probe(UrlOf("writer")))).to.deep.equal(WRITER);
+    expect(Measured(await ProbeUrl(UrlOf("writer")))).to.deep.equal(WRITER);
   });
 
   it("signs in with the URL's password when authMechanismProperties names an OIDC environment without authMechanism", async () => {
-    const answer = await Probe(
+    const answer = await ProbeUrl(
       `${UrlOf("writer")}&authMechanismProperties=ENVIRONMENT:test`,
     );
     expect(Measured(answer)).to.deep.equal(WRITER);
   });
 
   it("signs in with the URL's user name and password when the URL names SCRAM-SHA-256", async () => {
-    const answer = await Probe(
+    const answer = await ProbeUrl(
       `${UrlOf("writer")}&authMechanism=SCRAM-SHA-256`,
     );
     expect(Measured(answer)).to.deep.equal(WRITER);
   });
 
   it("answers find through an inherited custom role to a user named with @, and no write from a grant on another database", async () => {
-    expect(Measured(await Probe(UrlOf(NAMED_WITH_AT)))).to.deep.equal({
+    expect(Measured(await ProbeUrl(UrlOf(NAMED_WITH_AT)))).to.deep.equal({
       outcome: "signed-in",
       user: NAMED_WITH_AT,
       canRead: true,
@@ -236,7 +233,7 @@ function AccountCases() {
   });
 
   it("answers no access to an account that lists the collections and finds in none", async () => {
-    expect(Measured(await Probe(UrlOf("lister")))).to.deep.equal({
+    expect(Measured(await ProbeUrl(UrlOf("lister")))).to.deep.equal({
       outcome: "signed-in",
       user: "lister",
       canRead: false,
@@ -245,7 +242,7 @@ function AccountCases() {
   });
 
   it("answers no access to an account that may not list the collections", async () => {
-    expect(Measured(await Probe(UrlOf("inserter")))).to.deep.equal({
+    expect(Measured(await ProbeUrl(UrlOf("inserter")))).to.deep.equal({
       outcome: "signed-in",
       user: "inserter",
       canRead: false,
@@ -256,7 +253,7 @@ function AccountCases() {
 
   it("answers no access to a signed-in account whose listing the server fails", async () => {
     const answer = await WithFailingListing(RootUrl(), () =>
-      Probe(`${UrlOf("writer")}&appName=${FAILING_APP}`),
+      ProbeUrl(`${UrlOf("writer")}&appName=${FAILING_APP}`),
     );
     expect(Measured(answer)).to.deep.equal({
       outcome: "signed-in",
@@ -269,7 +266,7 @@ function AccountCases() {
 
   it("answers no access to a URL that names no database", async () => {
     const url = `mongodb://reader:${SecretOf("reader")}@127.0.0.1:${PortOf(secured)}/?authSource=${DATABASE}`;
-    expect(Measured(await Probe(url))).to.deep.equal({
+    expect(Measured(await ProbeUrl(url))).to.deep.equal({
       outcome: "signed-in",
       user: "reader",
       canRead: false,
@@ -281,12 +278,12 @@ function AccountCases() {
 
 function RefusalCases() {
   it("answers a wrong password as refused credentials", async () => {
-    const answer = await Probe(UrlOf("reader", SecretOf("wrong")));
+    const answer = await ProbeUrl(UrlOf("reader", SecretOf("wrong")));
     expect(answer).to.include({ outcome: "refused", refusal: "credentials" });
   });
 
   it("answers no account on a server that asks for one as sign-in required", async () => {
-    const answer = await Probe(OpenUrl(DATABASE, PortOf(secured)));
+    const answer = await ProbeUrl(OpenUrl(DATABASE, PortOf(secured)));
     expect(answer).to.include({
       outcome: "refused",
       refusal: "sign-in-required",
@@ -294,7 +291,7 @@ function RefusalCases() {
   });
 
   it("answers another server error as an other refusal", async () => {
-    const answer = await Probe(
+    const answer = await ProbeUrl(
       UrlOf("reader", SecretOf("reader"), OVERLONG_DATABASE),
     );
     expect(answer).to.include({ outcome: "refused", refusal: "other" });
@@ -302,7 +299,7 @@ function RefusalCases() {
 
   it("answers a port nothing listens on as unreachable, within the timeout", async () => {
     const started = performance.now();
-    const answer = await Probe(
+    const answer = await ProbeUrl(
       OpenUrl(DATABASE, String(await ClosedPort())),
       ABORT_AFTER_MS,
     );
@@ -314,7 +311,7 @@ function RefusalCases() {
 function OpenServerCases() {
   it("answers no access and no user when a server without access control fails the listing", async () => {
     const answer = await WithFailingListing(open.getUri(), () =>
-      Probe(`${OpenUrl(DATABASE)}?appName=${FAILING_APP}`),
+      ProbeUrl(`${OpenUrl(DATABASE)}?appName=${FAILING_APP}`),
     );
     expect(Measured(answer)).to.deep.equal({
       outcome: "signed-in",
@@ -325,7 +322,7 @@ function OpenServerCases() {
   });
 
   it("answers full access and no user on a server without access control", async () => {
-    expect(Measured(await Probe(OpenUrl(DATABASE)))).to.deep.equal({
+    expect(Measured(await ProbeUrl(OpenUrl(DATABASE)))).to.deep.equal({
       outcome: "signed-in",
       canRead: true,
       canWrite: true,
@@ -334,7 +331,10 @@ function OpenServerCases() {
 
   it("answers full access on an empty database and on one of views only, and creates neither", async () => {
     for (const database of ["empty", "viewsonly"]) {
-      expect(Measured(await Probe(OpenUrl(database))), database).to.deep.equal({
+      expect(
+        Measured(await ProbeUrl(OpenUrl(database))),
+        database,
+      ).to.deep.equal({
         outcome: "signed-in",
         canRead: true,
         canWrite: true,

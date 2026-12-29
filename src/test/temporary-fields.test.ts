@@ -63,7 +63,6 @@ describe("the fields a read of another table adds to a row", () => {
         (task, owner) => task.merge({ ownerTeam: owner.key("team") }),
       )
       .orderBy("_id")
-      .slice(0, 1)
       .run();
 
     expect(rows).to.deep.equal([
@@ -72,6 +71,13 @@ describe("the fields a read of another table adds to a row", () => {
         owner: "ann",
         team: "red",
         ownerTeam: "red",
+        _instance: INSTANCE,
+      },
+      {
+        _id: "t2",
+        owner: "bob",
+        team: "red",
+        ownerTeam: "blue",
         _instance: INSTANCE,
       },
     ]);

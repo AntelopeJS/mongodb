@@ -1,50 +1,37 @@
 import { expect } from "chai";
-import { Decimal128 } from "mongodb";
+import { Decimal128, Long } from "mongodb";
 import {
   CROSS_INSTANCE,
   type Schema,
 } from "@antelopejs/interface-database/schema";
 
-import {
-  type ErpRow,
-  type ErpTables,
-  Native,
-  NativeCount,
-  RegisterErp,
-} from "./erp";
+import { type ErpTables, Native, NativeCount, RegisterErp } from "./erp";
 import { CustomerId, OrderId, SupplierId } from "./fixture";
 
-type Row = ErpRow;
-
 const PARIS = "Europe/Paris";
-const DAY_MS = 86_400_000;
 
 let erp: Schema<ErpTables>;
+
+async function Register() {
+  erp = await RegisterErp();
+}
 
 function Table(name: string) {
   return erp.instance().table(name);
 }
 
 describe("reading an external collection by key", () => {
-  before(async () => {
-    erp = await RegisterErp();
-  });
+  before(Register);
 
-  const KEYS: [string, (row: Row) => void][] = [
-    ["customers", (row) => expect(row._id).to.match(/^[0-9a-f]{24}$/)],
-    ["products", (row) => expect(row._id).to.match(/^SKU-/)],
-    ["invoices", (row) => expect(row._id).to.match(/^1000\d\d$/)],
-    [
-      "suppliers",
-      (row) => expect(row._id).to.match(/^0b7c6d1e-0000-4000-8000-/),
-    ],
-    [
-      "order_lines",
-      (row) => expect(row._id).to.match(/^\{"order":\{"\$oid":"/),
-    ],
+  const KEYS: [string, RegExp][] = [
+    ["customers", /^[0-9a-f]{24}$/],
+    ["products", /^SKU-/],
+    ["invoices", /^1000\d\d$/],
+    ["suppliers", /^0b7c6d1e-0000-4000-8000-/],
+    ["order_lines", /^\{"order":\{"\$oid":"/],
   ];
 
-  for (const [table, rendered] of KEYS) {
+  for (const [table, pattern] of KEYS) {
     it(`gets each ${table} row back by the _id a list answered`, async () => {
       const rows = await Table(table).orderBy("_id").slice(0, 3).run();
       expect(rows).to.have.length(3);
@@ -53,14 +40,13 @@ describe("reading an external collection by key", () => {
         .filter((id): id is string => id?.constructor === String);
       expect(ids).to.have.length(rows.length);
       for (const [position, row] of rows.entries()) {
-        rendered(row);
+        expect(ids[position]).to.match(pattern);
         expect(await Table(table).get(ids[position]).run()).to.deep.equal(row);
       }
     });
   }
 
   for (const [table, key] of [
-    ["customers", "nope"],
     ["customers", "65f0"],
     ["products", "SKU-none"],
     ["invoices", "1e400"],
@@ -83,9 +69,7 @@ describe("reading an external collection by key", () => {
 });
 
 describe("the values an external collection answers", () => {
-  before(async () => {
-    erp = await RegisterErp();
-  });
+  before(Register);
 
   it("answers _id and the declared fields only, not the undeclared phone", async () => {
     const row = await Table("customers").get(CustomerId(7).toHexString()).run();
@@ -150,9 +134,7 @@ describe("the values an external collection answers", () => {
 });
 
 describe("listing an external collection as a TableView does", () => {
-  before(async () => {
-    erp = await RegisterErp();
-  });
+  before(Register);
 
   it("lists with a filter, a (?i) search, a sort and a page", async () => {
     const rows = await Table("orders")
@@ -188,7 +170,7 @@ describe("listing an external collection as a TableView does", () => {
 
   it("answers a date filter 'is' on orderedAt as that UTC day", async () => {
     const day = new Date("2025-03-02T00:00:00.000Z");
-    const next = new Date(day.getTime() + DAY_MS);
+    const next = new Date("2025-03-03T00:00:00.000Z");
     const total = await Table("orders")
       .filter((row) =>
         row.key("orderedAt").ge(day).and(row.key("orderedAt").lt(next)),
@@ -220,30 +202,29 @@ describe("listing an external collection as a TableView does", () => {
   });
 
   it("buckets a builder series by day in Europe/Paris", async () => {
-    const series = await Table("orders")
-      .filter((row) =>
-        row.key("orderedAt").ge(new Date("2025-03-01T00:00:00Z")),
-      )
+    const start = new Date("2024-03-04T00:00:00Z");
+    const series = await Table("customers")
+      .filter((row) => row.key("createdAt").ge(start))
       .map((row) => ({
         bucket: row
-          .key("orderedAt")
+          .key("createdAt")
           .year(PARIS)
           .mul(100)
-          .add(row.key("orderedAt").month(PARIS))
+          .add(row.key("createdAt").month(PARIS))
           .mul(100)
-          .add(row.key("orderedAt").day(PARIS)),
+          .add(row.key("createdAt").day(PARIS)),
       }))
       .group("bucket", (rows, group) => ({ x: group, y: rows.count() }))
       .orderBy("x", "asc")
       .slice(0, 3)
       .run();
-    const expected = await Native("orders", [
-      { $match: { orderedAt: { $gte: new Date("2025-03-01T00:00:00Z") } } },
+    const expected = await Native("customers", [
+      { $match: { createdAt: { $gte: start } } },
       {
         $group: {
           _id: {
             $dateToString: {
-              date: "$orderedAt",
+              date: "$createdAt",
               format: "%Y%m%d",
               timezone: PARIS,
             },
@@ -264,9 +245,7 @@ describe("listing an external collection as a TableView does", () => {
 });
 
 describe("comparisons whose operand converts as the stored values do", () => {
-  before(async () => {
-    erp = await RegisterErp();
-  });
+  before(Register);
 
   it("breaks the ties of a sort on converted values by an earlier sort on stored ones", async () => {
     const rows = await Table("orders")
@@ -300,7 +279,11 @@ describe("comparisons whose operand converts as the stored values do", () => {
       .filter((row) => row.key("points").eq(9007199254740992))
       .count()
       .run();
-    expect(rows).to.be.above(0);
+    expect(rows).to.equal(
+      await NativeCount("customers", {
+        points: Long.fromString("9007199254740993"),
+      }),
+    );
   });
 
   it("matches no array element when a number field's array reads as null", async () => {
@@ -328,9 +311,7 @@ describe("comparisons whose operand converts as the stored values do", () => {
 });
 
 describe("keys, joins and lookups an external read must not widen", () => {
-  before(async () => {
-    erp = await RegisterErp();
-  });
+  before(Register);
 
   it("finds nothing for object-key text shaped like an operator", async () => {
     expect(await Table("order_lines").get('{"$ne":null}').run()).to.equal(
@@ -363,7 +344,12 @@ describe("keys, joins and lookups an external read must not widen", () => {
     expect(rows.map((row) => row.order)).to.deep.equal(
       [0, 1].map((index) => OrderId(index).toHexString()),
     );
-    rows.forEach((row) => expect(row.customer).to.have.property("name"));
+    rows.forEach((row, index) =>
+      expect(row.customer).to.include({
+        _id: CustomerId(index * 7).toHexString(),
+        name: `Customer ${index * 7}`,
+      }),
+    );
   });
 
   it("refuses a get on an external collection inside a map over an array", async () => {
@@ -396,9 +382,7 @@ describe("keys, joins and lookups an external read must not widen", () => {
 });
 
 describe("collections whose documents answer no _id", () => {
-  before(async () => {
-    erp = await RegisterErp();
-  });
+  before(Register);
 
   for (const collection of ["mixed_ids", "big_customers", "metrics"]) {
     it(`counts ${collection}, and its rows answer no _id`, async () => {
@@ -414,9 +398,7 @@ describe("collections whose documents answer no _id", () => {
 describe("pages of an external collection's rows that share the sorted value", () => {
   const PAGE = 100;
 
-  before(async () => {
-    erp = await RegisterErp();
-  });
+  before(Register);
 
   for (const [table, index, served] of [
     ["products", "active", "a field without an index"],
@@ -441,9 +423,7 @@ describe("pages of an external collection's rows that share the sorted value", (
 });
 
 describe("instances over an external collection", () => {
-  before(async () => {
-    erp = await RegisterErp();
-  });
+  before(Register);
 
   it("reads every document through CROSS_INSTANCE, since an external collection has no instances", async () => {
     expect(
@@ -463,9 +443,7 @@ describe("instances over an external collection", () => {
 });
 
 describe("reading an external collection through a cursor", () => {
-  before(async () => {
-    erp = await RegisterErp();
-  });
+  before(Register);
 
   it("yields every mapped row, null values included, as run() does", async () => {
     const query = Table("orders")

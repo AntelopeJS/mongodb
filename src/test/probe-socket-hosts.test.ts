@@ -4,14 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
-import type { ProbeAnswer } from "@antelopejs/interface-database-catalog";
 import { expect } from "chai";
 import { MongoMemoryServer } from "mongodb-memory-server-core";
 
-import { probe } from "../probe";
 import {
   ClosedPort,
   LAUNCH_TIMEOUT_MS,
+  ProbeUrl,
   StartSilentSocket,
   StartSocketRelay,
 } from "./probe-servers";
@@ -28,14 +27,6 @@ const NO_SERVER = {
 };
 /** Socket files exist on POSIX systems only; on Windows a path host is a named pipe. */
 const posixDescribe = process.platform === "win32" ? describe.skip : describe;
-
-function Probe(hosts: string): Promise<ProbeAnswer> {
-  return probe({
-    url: `mongodb://${hosts}/shop`,
-    timeoutMs: TIMEOUT_MS,
-    signal: new AbortController().signal,
-  });
-}
 
 /** Leaves a socket file nothing listens on: its server is killed before it can remove it. */
 async function DeadSocket(socketPath: string) {
@@ -77,7 +68,10 @@ posixDescribe("probing a socket file named as a host", function () {
   });
 
   it("connects to a socket file a MongoDB server listens on", async () => {
-    const answer = await Probe(encodeURIComponent(at("mongod.sock")));
+    const answer = await ProbeUrl(
+      `mongodb://${encodeURIComponent(at("mongod.sock"))}/shop`,
+      TIMEOUT_MS,
+    );
     expect(answer).to.include({
       outcome: "signed-in",
       canRead: true,
@@ -97,7 +91,10 @@ posixDescribe("probing a socket file named as a host", function () {
     };
     await Promise.all(
       Object.entries(hosts).map(async ([kind, host]) => {
-        expect(await Probe(host), kind).to.deep.equal(NO_SERVER);
+        expect(
+          await ProbeUrl(`mongodb://${host}/shop`, TIMEOUT_MS),
+          kind,
+        ).to.deep.equal(NO_SERVER);
       }),
     );
   });

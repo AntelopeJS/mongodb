@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
+import { useInstanceRows } from "./instance-hooks";
+
 const SCHEMA_ID = "untyped-operations";
 const INSTANCE = "one";
 const EPOCH_TEXT = "1970-01-01T00:00:00.000Z";
@@ -42,24 +44,15 @@ function TextBound(text: string) {
 }
 
 describe("the operations a caller reaches past the contract with cast", () => {
-  before(async () => {
-    await schema.createInstance(INSTANCE).run();
-    await Rows()
-      .insert({
-        _id: "ada",
-        name: "ada",
-        age: 36,
-        bornAt: new Date(5000),
-        low: 0,
-        high: 100,
-        earliest: EPOCH_TEXT,
-        latest: LATER_TEXT,
-      })
-      .run();
-  });
-
-  after(async () => {
-    await schema.destroyInstance(INSTANCE).run();
+  useInstanceRows(schema, INSTANCE, "rows", {
+    _id: "ada",
+    name: "ada",
+    age: 36,
+    bornAt: new Date(5000),
+    low: 0,
+    high: 100,
+    earliest: EPOCH_TEXT,
+    latest: LATER_TEXT,
   });
 
   it("during compares a number field with number bounds as numbers", async () => {

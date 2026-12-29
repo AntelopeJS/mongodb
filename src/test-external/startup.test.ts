@@ -1,32 +1,15 @@
 import { expect } from "chai";
-import type { Document, MongoClient } from "mongodb";
+import type { MongoClient } from "mongodb";
 import { internal as mongoInternal } from "@antelopejs/interface-mongodb";
 
 import { GetOptions, type Options, SetOptions } from "../config";
-import { AdminClient, CLIENT_DATABASE, WRITER_USER } from "./fixture";
+import { AssertReadOnlyCommands } from "./erp";
+import { AdminClient, CLIENT_DATABASE } from "./fixture";
 
-const STRUCTURE_COMMANDS = [
-  "create",
-  "collMod",
-  "createIndexes",
-  "dropIndexes",
-  "drop",
-  "dropDatabase",
-];
 const PROFILE_ALL = 2;
-const FOREIGN_MODE = "foreign";
-const WRITE_OPERATIONS = ["insert", "update", "remove"];
 
 function ExternalWith(overrides: Options): Options {
   return { ...GetOptions(), mode: "external", ...overrides };
-}
-
-function ModuleCommands(admin: MongoClient): Promise<Document[]> {
-  return admin
-    .db(CLIENT_DATABASE)
-    .collection("system.profile")
-    .find({ user: `${WRITER_USER}@${CLIENT_DATABASE}` })
-    .toArray();
 }
 
 describe("an external instance at startup", () => {
@@ -42,15 +25,8 @@ describe("an external instance at startup", () => {
 
   it("sends the client's database no write and no structure command", async () => {
     const profiler = await admin.db(CLIENT_DATABASE).command({ profile: -1 });
-    const commands = await ModuleCommands(admin);
-    const offending = commands.filter(
-      (entry) =>
-        WRITE_OPERATIONS.some((operation) => operation === entry.op) ||
-        STRUCTURE_COMMANDS.some((name) => entry.command?.[name] !== undefined),
-    );
     expect(profiler.was).to.equal(PROFILE_ALL);
-    expect(commands.length).to.be.greaterThan(0);
-    expect(offending).to.deep.equal([]);
+    await AssertReadOnlyCommands(admin);
   });
 
   it("does not publish its client through interface-mongodb", () => {
@@ -81,7 +57,7 @@ describe("external configuration", () => {
 
   it("refuses an unknown mode by name", () => {
     const foreign: Options = { ...configured };
-    expect(Reflect.set(foreign, "mode", FOREIGN_MODE)).to.equal(true);
+    Reflect.set(foreign, "mode", "foreign");
     expect(() => SetOptions(foreign)).to.throw("received foreign");
   });
 

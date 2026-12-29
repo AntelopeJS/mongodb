@@ -163,15 +163,6 @@ describe("comparisons an external collection's indexes serve", () => {
     expect(read.docsExamined).to.be.at.most(2 * rows.length);
   });
 
-  it("sums a Decimal128 total exactly and converts the sum once", async () => {
-    const [native] = await Native("orders", [
-      { $group: { _id: null, sum: { $sum: "$total" } } },
-    ]);
-    expect(await Orders().sum("total").run()).to.equal(
-      Number(native.sum.toString()),
-    );
-  });
-
   it("joins on a UUID _id without reading the collection for a row that lacks the key", async () => {
     const PAGE = 5;
     const rows = await erp
@@ -191,16 +182,40 @@ describe("comparisons an external collection's indexes serve", () => {
     expect(rows).to.deep.equal(Array(PAGE).fill({ supplier: "none" }));
     expect(await LastDocumentsRead("customers")).to.equal(PAGE);
   });
+});
+
+describe("reductions on an external collection's number fields", () => {
+  before(async () => {
+    erp = await RegisterErp();
+  });
+
+  it("sums a Decimal128 total exactly and converts the sum once", async () => {
+    const [native] = await Native("orders", [
+      { $group: { _id: null, sum: { $sum: "$total" } } },
+    ]);
+    expect(await Orders().sum("total").run()).to.equal(
+      Number(native.sum.toString()),
+    );
+  });
 
   it("averages, and takes the minimum and maximum of, a number field whose stray string reads null", async () => {
     const products = erp.instance().table("products");
     const [native] = await Native("products", [
       { $match: { $expr: { $isNumber: "$price" } } },
       {
-        $group: { _id: null, max: { $max: "$price" }, min: { $min: "$price" } },
+        $group: {
+          _id: null,
+          avg: { $avg: "$price" },
+          max: { $max: "$price" },
+          min: { $min: "$price" },
+        },
       },
     ]);
+    expect(await products.avg("price").run()).to.equal(native.avg);
     expect(await products.max("price").run()).to.equal(native.max);
     expect(await products.min("price").run()).to.equal(native.min);
+    expect(await products.getAll(["SKU-legacy"]).min("price").run()).to.equal(
+      null,
+    );
   });
 });
