@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { BSON, type Document, type MongoClient, ObjectId } from "mongodb";
+import { BSON, type Document, type MongoClient, ObjectId, UUID } from "mongodb";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { type ErpTables, Refusal, RegisterErp } from "./erp";
@@ -18,6 +18,50 @@ function Stored(collection: string, id: string): Promise<Document | null> {
     .collection(collection)
     .findOne({ _id: new ObjectId(id) });
 }
+
+type SeedId = ObjectId | string | BSON.Long | UUID | Document | Date;
+
+const KEY_CASES: {
+  name: string;
+  seedId: SeedId;
+  insert: Document;
+  expected?: string;
+}[] = [
+  {
+    name: "objectId",
+    seedId: new ObjectId("65f000030000000000000001"),
+    insert: { label: "generated-oid" },
+  },
+  {
+    name: "string",
+    seedId: "seed-str",
+    insert: { _id: "new-str", label: "str" },
+    expected: "new-str",
+  },
+  {
+    name: "long",
+    seedId: BSON.Long.fromString("9007199254740993"),
+    insert: { _id: "9007199254740995", label: "long" },
+    expected: "9007199254740995",
+  },
+  {
+    name: "uuid",
+    seedId: new UUID("0b7c6d1e-0000-4000-8000-000000000010"),
+    insert: { label: "generated-uuid" },
+  },
+  {
+    name: "object",
+    seedId: { b: 1, a: "x" },
+    insert: { _id: '{"b":2,"a":"y"}', label: "obj" },
+    expected: '{"b":{"$numberInt":"2"},"a":"y"}',
+  },
+  {
+    name: "date",
+    seedId: new Date("2025-01-01T00:00:00.000Z"),
+    insert: { _id: "2025-06-15T12:30:00.000Z", label: "date" },
+    expected: "2025-06-15T12:30:00.000Z",
+  },
+];
 
 describe("the numbers and the keys an external insert takes", () => {
   before(async () => {
@@ -94,5 +138,41 @@ describe("the numbers and the keys an external insert takes", () => {
       Table("invoices").insert({ _id: key, orderRef: "mine" }).run(),
     );
     expect(error.message).to.contain("'_id'");
+  });
+
+  it("renders keys matching reads when inserting across every key type class", async () => {
+    const db = admin.db(CLIENT_DATABASE);
+    for (const item of KEY_CASES) {
+      await db
+        .collection("parcels")
+        .drop()
+        .catch(() => undefined);
+      await db
+        .collection<{ _id: SeedId; label: string }>("parcels")
+        .insertOne({ _id: item.seedId, label: "seed" });
+      try {
+        const schema = await RegisterErp(
+          {
+            parcels: {
+              fields: { _id: "string", label: "string" },
+              indexes: {},
+            },
+          },
+          `parcels_${item.name}`,
+        );
+        const parcels = schema.instance().table("parcels");
+        const [returned] = await parcels.insert(item.insert).run();
+        if (item.expected !== undefined) {
+          expect(returned, item.name).to.equal(item.expected);
+        }
+        const readBack = await parcels.get(returned).run();
+        expect(readBack?._id, item.name).to.equal(returned);
+      } finally {
+        await db
+          .collection("parcels")
+          .drop()
+          .catch(() => undefined);
+      }
+    }
   });
 });

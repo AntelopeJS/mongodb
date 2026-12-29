@@ -33,11 +33,6 @@ const INVOICE_COUNT = 300;
 
 const ORDER_LINE_COUNT = 200;
 
-/** Enough events that a measure limited to 1 ms cannot finish over them. */
-const EVENT_COUNT = 100_000;
-const EVENT_BATCH = 10_000;
-const EVENT_KINDS = ["view", "click", "buy", "share"];
-
 const WRITER_ROLE = "erp_customers_orders_writer";
 
 /** `parcels` and `vouchers` exist only while the suite that writes them runs. */
@@ -46,7 +41,6 @@ const WRITE_ACTIONS = ["insert", "update", "remove"];
 const SEGMENTS = ["retail", "wholesale", "partner", "internal"];
 const STATUSES = ["draft", "paid", "shipped", "cancelled"];
 const CITIES = ["Paris", "Lyon", "Lille"];
-const COUNTRIES = ["FR", "DE", "IT"];
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 const CUSTOMERS_START = Date.UTC(2024, 0, 1);
@@ -167,19 +161,6 @@ const ORDER_VALIDATOR = {
   },
 };
 
-const SUPPLIER_VALIDATOR = {
-  $jsonSchema: {
-    bsonType: "object",
-    required: ["name", "country"],
-    properties: {
-      name: { bsonType: "string", description: "Trading name" },
-      country: { bsonType: "string", enum: COUNTRIES },
-      rating: { bsonType: ["int", "double"] },
-      uuid: { bsonType: "binData" },
-    },
-  },
-};
-
 async function SeedCollections(db: Db) {
   await db.collection("customers").insertMany(Range(CUSTOMER_COUNT, Customer));
   await db.collection("customers").createIndex({ email: 1 }, { unique: true });
@@ -211,12 +192,10 @@ async function SeedCollections(db: Db) {
 }
 
 async function SeedSpecialCollections(db: Db) {
-  await db.createCollection("suppliers", { validator: SUPPLIER_VALIDATOR });
   await db.collection("suppliers").insertMany(
     Range<Document>(40, (index) => ({
       _id: SupplierId(index),
       name: `Supplier ${index}`,
-      country: COUNTRIES[index % COUNTRIES.length],
     })),
   );
   await db.collection("mixed_ids").insertMany([...MIXED_IDS]);
@@ -317,18 +296,6 @@ async function SeedCategories(db: Db) {
     );
 }
 
-async function SeedEvents(db: Db) {
-  for (let start = 0; start < EVENT_COUNT; start += EVENT_BATCH) {
-    await db.collection("events").insertMany(
-      Range(EVENT_BATCH, (offset) => ({
-        kind: EVENT_KINDS[(start + offset) % EVENT_KINDS.length],
-        at: new Date(ORDERS_START + (start + offset) * 1000),
-        n: (start + offset) % 997,
-      })),
-    );
-  }
-}
-
 async function CreateAccounts(db: Db) {
   await db.command({
     createRole: WRITER_ROLE,
@@ -355,7 +322,6 @@ export async function SeedClientDatabase(adminUrl: string) {
     const db = client.db(CLIENT_DATABASE);
     await SeedCollections(db);
     await SeedSpecialCollections(db);
-    await SeedEvents(db);
     await SeedCategories(db);
     await SeedRanges(db);
     await CreateAccounts(db);

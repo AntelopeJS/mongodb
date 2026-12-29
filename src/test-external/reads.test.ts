@@ -159,13 +159,15 @@ describe("listing an external collection as a TableView does", () => {
     expect(rows).to.deep.equal(expected);
   });
 
-  it("counts the same filtered rows, as a TableView's total does", async () => {
+  it("counts rows passing two chained filters where each narrows the result", async () => {
     const total = await Table("orders")
-      .filter((row) => row.key("status").eq("paid"))
-      .filter((row) => row.key("status").match("(?i)PAI"))
+      .filter((row) => row.key("status").ne("cancelled"))
+      .filter((row) => row.key("status").match("(?i)a"))
       .count()
       .run();
-    expect(total).to.equal(await NativeCount("orders", { status: "paid" }));
+    expect(total).to.equal(
+      await NativeCount("orders", { status: { $in: ["draft", "paid"] } }),
+    );
   });
 
   it("answers a date filter 'is' on orderedAt as that UTC day", async () => {

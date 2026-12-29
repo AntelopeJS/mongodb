@@ -18,45 +18,39 @@ import {
   type Source,
 } from "../implementations/catalog/measures";
 import { CategoriesOf } from "../implementations/catalog/profile";
-import { Native } from "./erp";
 import { CLIENT_DATABASE, TALLIES } from "./fixture";
 
 const CATEGORY_LIMIT = 25;
-const CATEGORY_MIN_ROWS = 5;
 const TALLY_COUNTS = {
   label: Object.entries(TALLIES).map(([value, rows]) => ({ value, rows })),
+};
+const TALLY_CATEGORIES: Categories = {
+  values: [
+    { value: "many", rows: 20 },
+    { value: "five", rows: 5 },
+  ],
+  other: 5,
+};
+const ORDER_STATUS_CATEGORIES: Categories = {
+  values: [
+    { value: "cancelled", rows: 750 },
+    { value: "draft", rows: 750 },
+    { value: "paid", rows: 750 },
+    { value: "shipped", rows: 750 },
+  ],
+  other: 0,
+};
+const RANK_CATEGORIES: Categories = {
+  values: Array.from({ length: CATEGORY_LIMIT }, (_, index) => ({
+    value: `r${String(index + 1).padStart(2, "0")}`,
+    rows: index < 24 ? 10 : 7,
+  })),
+  other: 6,
 };
 const SAMPLE_SIZE = 50_000;
 const GROUP_STAGE = '"rows":{"$sum":1}';
 /** The keys of a reply that hold its documents, without the signed cluster time and its random hash. */
 const REPLY_KEYS = ["cursor", "firstBatch", "nextBatch", "_id", "rows"];
-
-/** The categories the profile answered when the fold ran in the driver, from the same documents. */
-async function Reference(
-  collection: string,
-  field: string,
-): Promise<Categories> {
-  const rows = await Native(collection, [
-    { $match: { [field]: { $ne: null } } },
-    { $group: { _id: `$${field}`, rows: { $sum: 1 } } },
-    { $sort: { rows: -1, _id: 1 } },
-    { $limit: CATEGORY_LIMIT + 1 },
-  ]);
-  const counted = rows.map((row) => ({
-    value: String(row._id),
-    rows: Number(row.rows),
-  }));
-  return {
-    values: counted
-      .filter((row) => row.rows >= CATEGORY_MIN_ROWS)
-      .slice(0, CATEGORY_LIMIT),
-    other: counted
-      .filter(
-        (row, index) => row.rows < CATEGORY_MIN_ROWS || index >= CATEGORY_LIMIT,
-      )
-      .reduce((total, row) => total + row.rows, 0),
-  };
-}
 
 /** The cursor of every reply the module's client receives to a category measure while `work` runs, as EJSON. */
 async function Received<T>(
@@ -142,32 +136,21 @@ async function Measure(
 }
 
 describe("the categories of an external MongoDB column", () => {
-  for (const [collection, column] of [
-    ["orders", "status"],
-    ["tallies", "label"],
-  ]) {
-    it(`answers ${collection}.${column} as it did when the fold ran in the driver`, async () => {
-      const profile = await Profile({
-        relation: `${CLIENT_DATABASE}.${collection}`,
-        columns: [column],
-      });
-      expect(ProfiledCategories(profile, column)).to.deep.equal(
-        await Reference(collection, column),
-      );
+  it("answers orders.status with its four equal statuses and nothing folded", async () => {
+    const profile = await Profile({
+      relation: `${CLIENT_DATABASE}.orders`,
+      columns: ["status"],
     });
-  }
+    expect(ProfiledCategories(profile, "status")).to.deep.equal(
+      ORDER_STATUS_CATEGORIES,
+    );
+  });
 
   it("names a value seen 5 times and folds those seen fewer times in the database", async () => {
     const { answer, replies, results } = await Received(() =>
       Profile({ relation: `${CLIENT_DATABASE}.tallies`, columns: ["label"] }),
     );
-    expect(ProfiledCategories(answer, "label")).to.deep.equal({
-      values: [
-        { value: "many", rows: 20 },
-        { value: "five", rows: 5 },
-      ],
-      other: 5,
-    });
+    expect(ProfiledCategories(answer, "label")).to.deep.equal(TALLY_CATEGORIES);
     expect(replies.join("\n")).to.include('"five"');
     AssertNoRareValue({
       profile: answer,
@@ -176,27 +159,20 @@ describe("the categories of an external MongoDB column", () => {
     });
   });
 
-  it("folds the 26th most frequent value in the database, as it did in the driver", async () => {
+  it("folds the 26th most frequent value in the database", async () => {
     const { answer, replies } = await Received(() => Measure("ranks", []));
-    expect(answer).to.deep.equal(await Reference("ranks", "label"));
-    expect(answer.values.map((category) => category.value)).to.deep.equal(
-      Array.from(
-        { length: CATEGORY_LIMIT },
-        (_, index) => `r${String(index + 1).padStart(2, "0")}`,
-      ),
-    );
-    expect(answer.other).to.equal(6);
+    expect(answer).to.deep.equal(RANK_CATEGORIES);
     const received = replies.join("\n");
     expect(received).to.include('"r25"');
     expect(received).to.not.include("r26");
     expect(received).to.not.include("r27");
   });
 
-  it("folds a rare value of a sample in the database, as it did in the driver", async () => {
+  it("folds a rare value of a sample in the database", async () => {
     const { answer, replies, results } = await Received(() =>
       Measure("tallies", [{ $sample: { size: SAMPLE_SIZE } }]),
     );
-    expect(answer).to.deep.equal(await Reference("tallies", "label"));
+    expect(answer).to.deep.equal(TALLY_CATEGORIES);
     expect(replies.join("\n")).to.include('"five"');
     AssertNoRareValue({
       profile: LabelProfile(answer),

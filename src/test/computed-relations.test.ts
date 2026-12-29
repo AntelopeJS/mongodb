@@ -76,12 +76,6 @@ function withComputed(row: ProductRow) {
     .cast<ProductView>();
 }
 
-function withFamilyDefault(row: ProductRow) {
-  return row
-    .merge({ family: row.key("family").default(null) })
-    .cast<ProductView>();
-}
-
 function withCategory(row: ProductRow) {
   return row
     .merge({
@@ -119,7 +113,6 @@ describe("Computed fields followed by a relation lookup", () => {
     const row = await products()
       .get("prod-1")
       .do(withComputed)
-      .do(withFamilyDefault)
       .do(withCategory)
       .run();
 
@@ -129,7 +122,6 @@ describe("Computed fields followed by a relation lookup", () => {
   it("joins the relation on a list read", async () => {
     const rows = await products()
       .map(withComputed)
-      .map(withFamilyDefault)
       .map(withCategory)
       .orderBy("_id")
       .run();

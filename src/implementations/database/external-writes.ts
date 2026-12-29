@@ -4,6 +4,7 @@ import {
 } from "@antelopejs/interface-database";
 import { BSON, type Collection, type Document } from "mongodb";
 
+import { TextOf } from "../catalog/text";
 import { GetDatabase } from "../../connection";
 import type { ExternalCollection, KeyClass } from "./external-descriptor";
 import { ExternalWriteFailure, InvalidValues } from "./external-errors";
@@ -15,12 +16,7 @@ import {
   type WriteMode,
 } from "./external-payload";
 import { TimeLimit } from "./external-probe";
-import {
-  type BsonDocument,
-  type BsonValue,
-  KeyMatch,
-  KeyText,
-} from "./external-read";
+import { type BsonDocument, type BsonValue, KeyMatch } from "./external-read";
 import { KeylessWriteRefusal } from "./external-refusals";
 import { FiltersOnIds, MatchesOnStoredRows } from "./table-writes";
 import { isDocument, Temporary } from "./utils";
@@ -35,22 +31,11 @@ const CANONICAL = { relaxed: false };
 /** Where a write reads what it is about to change: a secondary may be behind. */
 const PRIMARY = "primary";
 
-const KEY_RENDERINGS: Record<KeyClass, (key: BsonValue) => string> = {
-  objectId: (key) => (key instanceof BSON.ObjectId ? key.toHexString() : ""),
-  string: (key) => KeyTextOf(key),
-  number: (key) => KeyTextOf(key),
-  uuid: (key) => (key instanceof BSON.Binary ? key.toUUID().toHexString() : ""),
-  object: (key) => BSON.EJSON.stringify(key, CANONICAL),
-  date: (key) => (key instanceof Date ? key.toISOString() : ""),
-};
-
-function KeyTextOf(key: BsonValue): string {
-  return key instanceof BSON.Long ? key.toString() : (KeyText(key) ?? "");
-}
-
 /** A key as reads render it. */
 function RenderKey(key: KeyClass, value: BsonValue): string {
-  return KEY_RENDERINGS[key](value);
+  return key === "object"
+    ? BSON.EJSON.stringify(value, CANONICAL)
+    : (TextOf(value) ?? "");
 }
 
 /**

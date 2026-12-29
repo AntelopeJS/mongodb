@@ -16,11 +16,9 @@ class SettlingConnection extends Connection {
     command: WireCommand,
     options: Abortable,
   ): Promise<void> {
-    let onClose: () => void = () => undefined;
-    const closed = new Promise<never>((_resolve, reject) => {
-      onClose = () => reject(this.error);
-      this.once(CLOSE, onClose);
-    });
+    const { promise: closed, reject } = Promise.withResolvers<never>();
+    const onClose = () => reject(this.error);
+    this.once(CLOSE, onClose);
     try {
       await Promise.race([super.writeCommand(command, options), closed]);
     } finally {

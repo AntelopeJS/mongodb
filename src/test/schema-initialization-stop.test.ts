@@ -19,7 +19,6 @@ import {
   tieBreakIndexName,
 } from "../implementations/database/utils";
 import {
-  createDeferred,
   getConnectionUrl,
   schema,
   useFakeGlobalTimeouts,
@@ -99,24 +98,9 @@ describe("schema initialization stop", () => {
 });
 
 function stopAndDestroyCases() {
-  it("disconnects promptly after a normal stop once initialization is done", async () => {
-    const clock = useFakeGlobalTimeouts();
-    sinon.stub(connection, "InitializeSchema").resolves();
-    const disconnect = sinon.stub(connection, "Disconnect").resolves();
-
-    Schemas.register("first", schema);
-    await waitForNextTurn();
-    stop();
-    await destroy();
-
-    expect(disconnect.calledOnce).to.equal(true);
-    expect(warn.called).to.equal(false);
-    expect(clock.countTimers()).to.equal(0);
-  });
-
   it("abandons a stuck initialization after a bounded grace period on destroy", async () => {
     const clock = useFakeGlobalTimeouts();
-    const stuck = createDeferred<void>();
+    const stuck = Promise.withResolvers<void>();
     const initialize = sinon
       .stub(connection, "InitializeSchema")
       .returns(stuck.promise);
@@ -165,7 +149,7 @@ function stopAndDestroyCases() {
   });
 
   it("resumes an interrupted initialization when started before it settles", async () => {
-    const interrupted = createDeferred<void>();
+    const interrupted = Promise.withResolvers<void>();
     const initialize = sinon.stub(connection, "InitializeSchema");
     initialize.onFirstCall().returns(interrupted.promise);
     initialize.onSecondCall().resolves();

@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "../..",
+    "types": ["node"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "checkJs": true,
+    "declaration": false,
+    "sourceMap": false
+  },
+  "include": [
+    "${configDir}/*.ts",
+    "${configDir}/*.mjs",
+    "${configDir}/../../src/driver-connection.d.ts",
+    "${configDir}/../../../src/driver-connection.d.ts"
+  ]
+}

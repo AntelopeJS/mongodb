@@ -91,6 +91,7 @@ Replay a counterexample on `dist/`, built by `pnpm run build`, against a real mo
 | build | `runAttempt` and `handleSuccess` (schema-initialization.ts), `InitializeSchema` and its index helpers (connection.ts, listed-indexes.ts) |
 | query | `RunQuery` with a table read and with `listInstances` (implementations/database/query.ts): the barrier awaits in `tryHandleLifecycle` (query.ts) and `SelectionQuery.decode` (implementations/database/selection.ts), over `SchemaInitialized` (schema-initialization.ts) |
 | driver | `Connect` and `GetDatabase` (connection.ts) over `fake-mongo.ts` |
+| shared harness | `runCheck` (.agents/formal/run-check.mjs), `report.ts` (.agents/formal/report.ts), `fake-server.ts` (.agents/formal/fake-server.ts) |
 
 The sync commit is `51db683` on AntelopeJS/mongodb `main`.
 

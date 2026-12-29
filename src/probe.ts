@@ -253,10 +253,8 @@ export const probe: Probe = async ({ url, timeoutMs, signal }) => {
     return refusal;
   }
   const sockets = new OwnedSockets();
-  let abort: () => void = () => undefined;
-  const aborted = new Promise<ProbeAnswer>((resolve) => {
-    abort = () => resolve(Aborted());
-  });
+  const { promise: aborted, resolve } = Promise.withResolvers<ProbeAnswer>();
+  const abort = () => resolve(Aborted());
   signal.addEventListener("abort", abort, { once: true });
   try {
     return await Promise.race([

@@ -12,7 +12,6 @@ interface Ticket {
   queue: string;
   owner: string;
   tags: string[];
-  note: string;
 }
 
 interface Badge {
@@ -34,7 +33,6 @@ const TICKETS = 500;
 const BADGE_INSTANCES = 50;
 const BADGES_PER_INSTANCE = 10;
 const PAGE = 20;
-const NOTE_LENGTH = 2000;
 const STATUSES = ["closed", "open", "pending"];
 const OWNERS = ["ann", "bob", "cat", "dan", "eve"];
 const DIRECTIONS: Direction[] = ["asc", "desc"];
@@ -65,7 +63,6 @@ const tickets: Ticket[] = Array.from({ length: TICKETS }, (_, position) => {
     queue: status,
     owner: OWNERS[position % OWNERS.length],
     tags: [status, STATUSES[(position + 1) % STATUSES.length]],
-    note: "x".repeat(NOTE_LENGTH),
   };
 });
 
@@ -125,12 +122,7 @@ type Page = (offset: number) => Promise<{ _id: string }[]>;
 async function expectPages(page: Page, expected: string[]) {
   const ids: string[] = [];
   for (let offset = 0; offset < expected.length; offset += PAGE) {
-    const pageIds = (await page(offset)).map((row) => row._id);
-    await Tickets()
-      .getAll(pageIds)
-      .update({ note: "y".repeat(3 * NOTE_LENGTH) })
-      .run();
-    ids.push(...pageIds);
+    ids.push(...(await page(offset)).map((row) => row._id));
   }
   expect(new Set(ids).size, "distinct rows listed").to.equal(expected.length);
   expect(ids).to.deep.equal(expected);

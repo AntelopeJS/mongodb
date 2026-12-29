@@ -10,7 +10,6 @@ import {
   instanceIndexName,
   tieBreakIndexName,
 } from "../implementations/database/utils";
-import { createDeferred } from "./schema-initialization-helpers";
 
 const SCHEMA_ID = "initialize-settle";
 const FAILING_TABLE = "failing";
@@ -134,7 +133,7 @@ describe("InitializeSchema failure order", () => {
 
   it("rejects with the failure that happened first", async () => {
     const late = collectionName(ORDER_SCHEMA_ID, "late");
-    const earlyFailed = createDeferred<void>();
+    const earlyFailed = Promise.withResolvers<void>();
     const createIndexes = sinon.stub(Collection.prototype, "createIndexes");
     createIndexes.callsFake(async function (this: Collection) {
       if (this.collectionName === late) {

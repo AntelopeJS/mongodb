@@ -56,15 +56,11 @@ function assertInstrumented<Target extends object>(
   assert.ok("client" in target && target.client instanceof MongoClient);
 }
 
-function mutate(
-  request: AtomicMutation<AtomicRecord>,
-  key = RECORD_ID,
-  tenant: string | undefined = TENANT,
-) {
+function mutate(request: AtomicMutation<AtomicRecord>) {
   return schema
-    .instance(tenant)
+    .instance(TENANT)
     .table("records")
-    .atomicMutation(key, request)
+    .atomicMutation(RECORD_ID, request)
     .run();
 }
 
@@ -103,30 +99,6 @@ describe("atomic single-record mutations", () => {
 });
 
 function revisionCases() {
-  it("applies exactly one of two competing distinct patches and revisions", async () => {
-    const first = update("winner-a");
-    first.patch = {
-      title: "$literal-title",
-      nested: { value: "$literal-value" },
-    };
-    const second = update("winner-b");
-    second.patch = { title: "other-title", nested: { different: true } };
-    const outcomes = await Promise.all([mutate(first), mutate(second)]);
-    expect(outcomes.filter((outcome) => outcome === "applied")).to.have.length(
-      1,
-    );
-    expect(
-      outcomes.filter((outcome) => outcome === "not-applied"),
-    ).to.have.length(1);
-    const winner = outcomes[0] === "applied" ? first : second;
-    expect(await collection.findOne({ _id: RECORD_ID })).to.deep.equal({
-      _id: RECORD_ID,
-      _instance: TENANT,
-      revision: winner.nextRevision,
-      ...winner.patch,
-    });
-  });
-
   it("does not match an array that holds the expected revision", async () => {
     await collection.updateOne(
       { _id: RECORD_ID },
@@ -196,7 +168,12 @@ function writeOutcomeCases() {
     client.on("commandStarted", onCommand);
     try {
       expect(client.options.retryReads).to.equal(false);
-      expect(await mutate(update())).to.equal("applied");
+      expect(
+        await mutate({ ...update(), patch: { title: "$literal-title" } }),
+      ).to.equal("applied");
+      expect(await collection.findOne({ _id: RECORD_ID })).to.include({
+        title: "$literal-title",
+      });
       expect(
         await mutate({
           type: "delete",

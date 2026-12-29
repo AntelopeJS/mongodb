@@ -6,11 +6,13 @@ import {
   Profile,
   type RelationDescription,
 } from "@antelopejs/interface-database-catalog";
-import type {
-  CreateCollectionOptions,
-  Db,
-  Document,
-  MongoClient,
+import {
+  Binary,
+  type CreateCollectionOptions,
+  type Db,
+  type Document,
+  type MongoClient,
+  UUID,
 } from "mongodb";
 
 import { AdminClient, CLIENT_DATABASE, WRITER_USER } from "./fixture";
@@ -159,6 +161,29 @@ describe("a field an external MongoDB catalog describes", () => {
       [[], "its elements read as no one declaration: string 75% | int 25%"],
       [[], "elements of type array are not supported"],
     ]);
+  });
+
+  it("describes UUID and generic binary fields distinctly and keeps document field order with _id first", async () => {
+    const described = await describeRows([
+      {
+        _id: 1,
+        token: new UUID("0b7c6d1e-0000-4000-8000-000000000001"),
+        raw: new Binary(Buffer.from([1, 2]), Binary.SUBTYPE_DEFAULT),
+        label: "a",
+      },
+    ]);
+    expect(described.columns.map((column) => column.name)).to.deep.equal([
+      "_id",
+      "token",
+      "raw",
+      "label",
+    ]);
+    const token = columnOf(described, "token");
+    expect(token?.native).to.equal("uuid 100%");
+    expect(token?.accepts).to.deep.equal([{ declared: "string" }]);
+    const raw = columnOf(described, "raw");
+    expect(raw?.native).to.equal("binData 100%");
+    expect(raw?.accepts).to.deep.equal([]);
   });
 });
 

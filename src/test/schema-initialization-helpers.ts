@@ -3,28 +3,12 @@ import timers from "node:timers";
 import type { CommandStartedEvent, MongoClient } from "mongodb";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
-interface Deferred<Value> {
-  promise: Promise<Value>;
-  resolve: (value: Value) => void;
-  reject: (error: unknown) => void;
-}
-
 export const schema: SchemaDefinition = {
   records: {
     fields: { externalId: "string" },
     indexes: { externalId: { fields: ["externalId"] } },
   },
 };
-
-export function createDeferred<Value>(): Deferred<Value> {
-  let resolve!: (value: Value) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<Value>((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, resolve, reject };
-}
 
 export function useFakeGlobalTimeouts(): sinon.SinonFakeTimers {
   const driverTimers = {

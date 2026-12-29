@@ -377,10 +377,8 @@ describe("schema readiness across a restart or a close", () => {
     await insert(schema, "open@example.test");
     const collection = collectionName(schema.id, TABLE);
     const realGetCollection = connection.GetCollection;
-    let fetching = () => {};
-    const fetched = new Promise<void>((resolve) => {
-      fetching = resolve;
-    });
+    const { promise: fetched, resolve: fetching } =
+      Promise.withResolvers<void>();
     sinon.stub(connection, "GetCollection").callsFake(async (name) => {
       if (name === collection) {
         fetching();

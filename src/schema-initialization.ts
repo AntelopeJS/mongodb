@@ -93,12 +93,7 @@ export function SchemaInitialized(schemaId: string): Promise<void> {
 }
 
 function pendingReadiness(): Readiness {
-  let resolve!: () => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<void>((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
+  const { promise, resolve, reject } = Promise.withResolvers<void>();
   promise.catch(() => undefined);
   return { state: "pending", promise, resolve, reject };
 }

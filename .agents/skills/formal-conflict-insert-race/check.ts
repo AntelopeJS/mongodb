@@ -4,26 +4,26 @@ import fc from "fast-check";
 import { Disconnect } from "../../../src/connection";
 import { RunQuery } from "../../../src/implementations/database/query";
 import type { QueryStage } from "../../../src/implementations/database/utils";
-import { exploreOrders, type Schedule } from "../formal-query-index-rebuild/explore";
+import { exploreScenarios, MAX_STEPS } from "../../formal/explore-scenarios";
+import { connectFakeDatabase } from "../../formal/fake-server";
+import { positiveInteger, reportRules, runMain } from "../../formal/report";
+import type { Schedule } from "../formal-query-index-rebuild/explore";
 import { actor, FOREIGN, HeldId, OWN, Store } from "./fake-collection";
 import { describeError, fillerIds, type Outcome, RULES, type Run, type Scenario, scenarioArb } from "./rules";
-import { connectFake, server } from "./server";
 
-const EXIT = { ok: 0, changed: 1, tool: 2 };
 const BOUNDS = {
   ci: { scenarios: 200, orders: 3000 },
   full: { scenarios: 400, orders: 8000 },
 };
 const DEFAULT_SEED = 135;
-const MAX_STEPS = 200;
 const SCHEMA = "formal";
 const TABLE = "rows";
 
 /** Rules the code breaks today; SKILL.md records each one. */
 const FINDINGS: ReadonlySet<string> = new Set<keyof typeof RULES>(["DuplicateOnlyForForeignIdUnderDeletes"]);
 
-/** Set once the rules are judged, so a crash before that exits as "could not run". */
-let judged = false;
+/** The store each run puts here; the collection the code under test gets reads through to it. */
+const server = { store: new Store() };
 
 function insertStages(scenario: Scenario, writer: string, ids: string[]): QueryStage[] {
   return [
@@ -138,17 +138,6 @@ interface Options {
   seed: number;
 }
 
-function positiveInteger(flag: string, given: string | undefined, fallback: number): number {
-  if (given === undefined) {
-    return fallback;
-  }
-  const value = Number(given);
-  if (!/^\d+$/.test(given) || !Number.isSafeInteger(value) || value < 1) {
-    throw new Error(`${flag} takes a positive integer, got ${given}`);
-  }
-  return value;
-}
-
 function parseOptions(): Options {
   const { values } = parseArgs({
     options: {
@@ -166,76 +155,29 @@ function parseOptions(): Options {
   };
 }
 
-interface Exploration {
-  counterexamples: Map<string, { length: number; text: string }>;
-  orders: number;
-  cut: number;
-}
-
-/** Explores every drawn scenario and keeps, per rule, its shortest counterexample. */
-async function explore(options: Options): Promise<Exploration> {
-  const scenarios = fc.sample(scenarioArb, { numRuns: options.scenarios, seed: options.seed });
-  const counterexamples: Exploration["counterexamples"] = new Map();
-  let orders = 0;
-  let cut = 0;
-  await connectFake();
-  for (const scenario of scenarios) {
-    const explored = await exploreOrders(async (schedule) => {
-      const run = await runScenario(schedule, scenario);
-      for (const [rule, judge] of Object.entries(RULES)) {
-        const problems = judge(run);
-        const length = run.store.trace.length;
-        if (problems.length > 0 && length < (counterexamples.get(rule)?.length ?? Infinity)) {
-          const picks = schedule.choices.map((choice) => choice.pick);
-          counterexamples.set(rule, { length, text: describeRun(run, problems, picks) });
-        }
-      }
-    }, options.orders);
-    orders += explored.orders;
-    cut += explored.exhausted ? 0 : 1;
-    if ([...counterexamples.keys()].some((rule) => !FINDINGS.has(rule))) {
-      break;
-    }
-  }
-  await Disconnect();
-  return { counterexamples, orders, cut };
-}
-
 async function main(): Promise<number> {
   const options = parseOptions();
-  const { counterexamples, orders, cut } = await explore(options);
-  const broken = [...counterexamples.keys()].filter((rule) => !FINDINGS.has(rule));
-  const holding: string[] = [];
-  let changed = broken.length > 0;
-  for (const rule of Object.keys(RULES)) {
-    const found = counterexamples.get(rule);
-    const isFinding = FINDINGS.has(rule);
-    if (found) {
-      console.log(`${isFinding ? "finding" : "BROKEN"} ${rule}\n${found.text}`);
-    } else if (broken.length === 0 && isFinding) {
-      changed = true;
-      console.log(`HOLDS ${rule}`);
-    } else if (broken.length === 0) {
-      holding.push(rule);
-    }
-  }
-  const bounds = `${options.scenarios} scenarios, seed ${options.seed}: ${orders} orders, ${cut} scenarios cut at ${options.orders} orders`;
-  if (holding.length > 0) {
-    console.log(`holds ${holding.join(", ")} (${bounds})`);
-  }
-  judged = true;
-  return changed ? EXIT.changed : EXIT.ok;
+  const scenarios = fc.sample(scenarioArb, {
+    numRuns: options.scenarios,
+    seed: options.seed,
+  });
+  await connectFakeDatabase({ collection: () => server.store });
+  const { counterexamples, orders, cut } = await exploreScenarios({
+    scenarios,
+    orders: options.orders,
+    rules: RULES,
+    findings: FINDINGS,
+    run: runScenario,
+    traceLength: (run) => run.store.trace.length,
+    describe: describeRun,
+  });
+  await Disconnect();
+  return reportRules({
+    rules: Object.keys(RULES),
+    findings: FINDINGS,
+    counterexamples,
+    bounds: `${options.scenarios} scenarios, seed ${options.seed}: ${orders} orders, ${cut} scenarios cut at ${options.orders} orders`,
+  });
 }
 
-process.on("exit", () => {
-  if (!judged) {
-    process.exitCode = EXIT.tool;
-  }
-});
-main().then(
-  (code) => process.exit(code),
-  (error: unknown) => {
-    console.error(error);
-    process.exit(EXIT.tool);
-  },
-);
+runMain(main);

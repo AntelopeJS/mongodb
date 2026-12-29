@@ -76,6 +76,7 @@ The check runs the translation on a real mongod, so the server answers are real;
 | sub | `stage_sub` (implementations/database/expression.ts) |
 | seconds and receivers | `IsDate` and `SecondsOnDate` (implementations/database/date-operands.ts), `CondenseValue` (implementations/database/expression.ts) |
 | query | `RunQuery` (implementations/database/query.ts) over a real mongod |
+| shared harness | `runCheck` (.agents/formal/run-check.mjs), `report.ts` (.agents/formal/report.ts), `mongod-cases.ts` (.agents/formal/mongod-cases.ts) |
 
 The sync commit is `51db683` on AntelopeJS/mongodb `main`.
 

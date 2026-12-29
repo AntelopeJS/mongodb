@@ -4,25 +4,25 @@ import { Disconnect } from "../../../src/connection";
 import { CloseCursor, ReadCursor } from "../../../src/implementations/database/query";
 import type { QueryStage } from "../../../src/implementations/database/utils";
 import { AllowSchemaInitializations, StartSchemaInitialization } from "../../../src/schema-initialization";
-import { exploreOrders, type Schedule } from "../formal-query-index-rebuild/explore";
-import { Server } from "./fake-driver";
+import { exploreScenarios, MAX_STEPS } from "../../formal/explore-scenarios";
+import { connectFakeDatabase } from "../../formal/fake-server";
+import { positiveInteger, reportRules, runMain } from "../../formal/report";
+import type { Schedule } from "../formal-query-index-rebuild/explore";
+import { FakeCollection, Server } from "./fake-driver";
 import { type Call, type Limits, RULES, type Run, type Scenario, scenarios } from "./rules";
-import { connectFake, world } from "./server";
 
-const EXIT = { ok: 0, changed: 1, tool: 2 };
 const BOUNDS = {
   ci: { limits: { items: 3, changeItems: 2, reads: 3 }, orders: 20000 },
   full: { limits: { items: 5, changeItems: 3, reads: 4 }, orders: 200000 },
 };
-const MAX_STEPS = 200;
 const SCHEMA = "formal";
 let requests = 7300;
 
 /** Rules the code breaks today; SKILL.md records each one. */
 const FINDINGS: ReadonlySet<string> = new Set<keyof typeof RULES>();
 
-/** Set once the rules are judged, so a crash before that exits as "could not run". */
-let judged = false;
+/** The server each run puts here; the collection the code under test gets reads through to it. */
+const world = { server: new Server({ kind: "table", items: 0, batchSize: 1 }) };
 
 function readStages(scenario: Scenario): QueryStage[] {
   const stages: QueryStage[] = [
@@ -117,17 +117,6 @@ interface Options {
   orders: number;
 }
 
-function positiveInteger(flag: string, given: string | undefined, fallback: number): number {
-  if (given === undefined) {
-    return fallback;
-  }
-  const value = Number(given);
-  if (!/^\d+$/.test(given) || !Number.isSafeInteger(value) || value < 1) {
-    throw new Error(`${flag} takes a positive integer, got ${given}`);
-  }
-  return value;
-}
-
 function parseOptions(): Options {
   const { values } = parseArgs({
     options: {
@@ -142,88 +131,29 @@ function parseOptions(): Options {
   };
 }
 
-interface Exploration {
-  counterexamples: Map<string, { length: number; text: string }>;
-  scenarios: number;
-  orders: number;
-  cut: number;
-}
-
-/** Explores every scenario and keeps, per rule, its shortest counterexample. */
-async function explore(options: Options): Promise<Exploration> {
-  const all = scenarios(options.limits);
-  const counterexamples: Exploration["counterexamples"] = new Map();
-  let orders = 0;
-  let cut = 0;
-  await connectFake();
-  AllowSchemaInitializations();
-  for (const scenario of all) {
-    const explored = await exploreOrders(async (schedule) => {
-      const run = await runScenario(schedule, scenario);
-      for (const [rule, judge] of Object.entries(RULES)) {
-        const problems = judge(run);
-        const length = run.server.trace.length;
-        if (problems.length > 0 && length < (counterexamples.get(rule)?.length ?? Infinity)) {
-          const picks = schedule.choices.map((choice) => choice.pick);
-          counterexamples.set(rule, { length, text: describeRun(run, problems, picks) });
-        }
-      }
-    }, options.orders);
-    orders += explored.orders;
-    cut += explored.exhausted ? 0 : 1;
-    if ([...counterexamples.keys()].some((rule) => !FINDINGS.has(rule))) {
-      break;
-    }
-  }
-  await Disconnect();
-  return { counterexamples, scenarios: all.length, orders, cut };
-}
-
-/**
- * Checks that closing a query cursor at any step of its life leaves no
- * server cursor open and sends no read after the close (see SKILL.md).
- * Drives the real `ReadCursor` and `CloseCursor` of `src/`, compiled with
- * this folder by `check.mjs`, against the fake server and driver cursor of
- * `fake-driver.ts`. The explorer of `formal-query-index-rebuild` runs each
- * scenario under every order of its steps, up to a bound. Exits 0 when every
- * rule matches the record in SKILL.md, 1 when a rule changed, and 2 when the
- * check could not run.
- */
 async function main(): Promise<number> {
   const options = parseOptions();
-  const { counterexamples, scenarios: total, orders, cut } = await explore(options);
-  const broken = [...counterexamples.keys()].filter((rule) => !FINDINGS.has(rule));
-  const holding: string[] = [];
-  let changed = broken.length > 0;
-  for (const rule of Object.keys(RULES)) {
-    const found = counterexamples.get(rule);
-    const isFinding = FINDINGS.has(rule);
-    if (found) {
-      console.log(`${isFinding ? "finding" : "BROKEN"} ${rule}\n${found.text}`);
-    } else if (isFinding) {
-      changed = true;
-      console.log(`HOLDS ${rule}`);
-    } else if (broken.length === 0) {
-      holding.push(rule);
-    }
-  }
-  const bounds = `${total} scenarios: ${orders} orders, ${cut} scenarios cut at ${options.orders} orders`;
-  if (holding.length > 0) {
-    console.log(`holds ${holding.join(", ")} (${bounds})`);
-  }
-  judged = true;
-  return changed ? EXIT.changed : EXIT.ok;
+  const all = scenarios(options.limits);
+  await connectFakeDatabase({
+    collection: () => new FakeCollection(world.server),
+  });
+  AllowSchemaInitializations();
+  const { counterexamples, orders, cut } = await exploreScenarios({
+    scenarios: all,
+    orders: options.orders,
+    rules: RULES,
+    findings: FINDINGS,
+    run: runScenario,
+    traceLength: (run) => run.server.trace.length,
+    describe: describeRun,
+  });
+  await Disconnect();
+  return reportRules({
+    rules: Object.keys(RULES),
+    findings: FINDINGS,
+    counterexamples,
+    bounds: `${all.length} scenarios: ${orders} orders, ${cut} scenarios cut at ${options.orders} orders`,
+  });
 }
 
-process.on("exit", () => {
-  if (!judged) {
-    process.exitCode = EXIT.tool;
-  }
-});
-main().then(
-  (code) => process.exit(code),
-  (error: unknown) => {
-    console.error(error);
-    process.exit(EXIT.tool);
-  },
-);
+runMain(main);

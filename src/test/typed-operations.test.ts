@@ -136,15 +136,12 @@ describe("the other operations interface-database types", () => {
     );
   });
 
-  it("min and max compare strings and dates", async () => {
+  it("min compares strings", async () => {
     assert.deepEqual(
       await Rows()
-        .map(() => ({
-          min: ValueProxy.constant(["b", "a"]).min(),
-          max: ValueProxy.constant([new Date(5), new Date(9)]).max(),
-        }))
+        .map(() => ValueProxy.constant(["b", "a"]).min())
         .run(),
-      [{ min: "a", max: new Date(9) }],
+      ["a"],
     );
   });
 

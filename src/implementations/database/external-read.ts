@@ -171,10 +171,7 @@ function StoredKeys(key: KeyClass, keys: BsonValue[]): BsonValue[] {
 
 /** A `$match` on `_id` for constant rendered keys. */
 export function KeyMatch(key: KeyClass, keys: BsonValue[]): Document {
-  const values = StoredKeys(key, keys);
-  return values.length === 1
-    ? { _id: { $eq: values[0] } }
-    : { _id: { $in: values } };
+  return { _id: { $in: StoredKeys(key, keys) } };
 }
 
 const KEY_CONVERSIONS = new Map(
@@ -381,11 +378,7 @@ function Candidates(
 }
 
 const COMPARISONS = new Map<string, (candidates: BsonValue[]) => Document>([
-  [
-    "$eq",
-    (candidates) =>
-      candidates.length === 1 ? { $eq: candidates[0] } : { $in: candidates },
-  ],
+  ["$eq", (candidates) => ({ $in: candidates })],
   ["$ne", (candidates) => ({ $nin: candidates })],
 ]);
 
@@ -468,23 +461,18 @@ export function NativeFilter(
     : undefined;
 }
 
-const UNCHANGED_READS: Partial<
-  Record<DeclaredKind, readonly (readonly string[])[]>
-> = {
-  string: [["string"], ["objectId"]],
-  number: [READS.number],
-  boolean: [READS.boolean],
-  date: [READS.date],
-};
-
 function SortsAsRead(collection: ExternalCollection, field: string): boolean {
   if (field === PRIMARY_KEY) {
     return collection.key !== undefined;
   }
   const descriptor = ownEntry(collection.fields, field);
-  const unchanged = descriptor ? (UNCHANGED_READS[descriptor.kind] ?? []) : [];
-  return unchanged.some((types) =>
-    descriptor?.nativeTypes.every((type) => types.includes(type)),
+  if (!descriptor || !COMPARED_READS[descriptor.kind]) {
+    return false;
+  }
+  return (
+    ComparesNatively(collection, field) ||
+    (descriptor.kind === "string" &&
+      descriptor.nativeTypes.every((type) => type === "objectId"))
   );
 }
 

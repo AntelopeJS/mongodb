@@ -12,7 +12,6 @@ import {
   LAUNCH_TIMEOUT_MS,
   ProbeUrl,
   StartSilentSocket,
-  StartSocketRelay,
 } from "./probe-servers";
 
 const run = promisify(execFile);
@@ -37,18 +36,22 @@ async function DeadSocket(socketPath: string) {
 posixDescribe("probing a socket file named as a host", function () {
   let server: MongoMemoryServer;
   let directory: string;
+  let mongodSocket: string;
   const closers: (() => Promise<void>)[] = [];
   const at = (name: string) => path.join(directory, name);
 
   before(async function () {
     this.timeout(START_TIMEOUT_MS);
+    directory = await mkdtemp(path.join(os.tmpdir(), "probe-sockets-"));
     server = await MongoMemoryServer.create({
-      instance: { launchTimeout: LAUNCH_TIMEOUT_MS },
+      instance: {
+        launchTimeout: LAUNCH_TIMEOUT_MS,
+        args: ["--unixSocketPrefix", directory],
+      },
       binary: { version: MONGODB_VERSION },
     });
-    directory = await mkdtemp(path.join(os.tmpdir(), "probe-sockets-"));
     const port = Number(new URL(server.getUri()).port);
-    closers.push(await StartSocketRelay(port, at("mongod.sock")));
+    mongodSocket = at(`mongodb-${port}.sock`);
     closers.push(await StartSilentSocket(at("silent.sock")));
     await writeFile(at("file.sock"), "");
     await mkdir(at("locked"));
@@ -62,14 +65,14 @@ posixDescribe("probing a socket file named as a host", function () {
       return;
     }
     await Promise.all(closers.map((close) => close()));
+    await server.stop();
     await chmod(at("locked"), UNLOCKED);
     await rm(directory, { recursive: true, force: true });
-    await server.stop();
   });
 
   it("connects to a socket file a MongoDB server listens on", async () => {
     const answer = await ProbeUrl(
-      `mongodb://${encodeURIComponent(at("mongod.sock"))}/shop`,
+      `mongodb://${encodeURIComponent(mongodSocket)}/shop`,
       TIMEOUT_MS,
     );
     expect(answer).to.include({
