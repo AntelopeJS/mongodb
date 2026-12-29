@@ -1,8 +1,9 @@
 import type { Document } from "mongodb";
 import type { ValueProxyOrValue } from "@antelopejs/interface-database";
-import type {
-  IndexKeys,
-  QueryStage,
+import {
+  type IndexKeys,
+  type QueryStage,
+  UpdatesByFunction,
 } from "@antelopejs/interface-database/common";
 
 import {
@@ -28,20 +29,36 @@ import {
   KeysFilter,
   LookupCandidates,
   NumericReduction,
-  RunsOnRawDocuments,
 } from "./external-selection";
 import { ExternalMapperRefusal } from "./external-refusals";
-
-/** The fields a `$lookup` compares, and the one it writes. */
-interface LookupFields {
-  localField: string;
-  foreignField: string;
-  as: string;
-}
+import type { LookupFields } from "./index-hints";
 
 const SINGLE_FIELD = 1;
 const ROW_RESULTS = new Set(["table", "selection", "stream"]);
 const NOT_NATIVE = new Error("the filter reads a subquery");
+
+/**
+ * The stages that run on an external collection's raw documents when they come before every
+ * other: each decides for itself whether it needs the normalized row first.
+ */
+const RAW_STAGES = new Set([
+  "get",
+  "getAll",
+  "between",
+  "filter",
+  "orderBy",
+  "slice",
+  "nth",
+  "count",
+  "sum",
+  "avg",
+  "min",
+  "max",
+  "insert",
+  "update",
+  "replace",
+  "delete",
+]);
 
 /**
  * The stages of a read on an external collection, over the query's own pipeline: those that come
@@ -59,10 +76,6 @@ export class ExternalStages {
     context.reads.hasObjectKeys ||= collection.key === "object";
   }
 
-  public get isRaw(): boolean {
-    return !this.isNormalized;
-  }
-
   public normalize() {
     if (!this.isNormalized) {
       this.isNormalized = true;
@@ -76,7 +89,7 @@ export class ExternalStages {
    */
   public onStoredKey(push: () => void) {
     const { key } = this.collection;
-    if (this.isRaw || !key) {
+    if (!this.isNormalized || !key) {
       push();
       return;
     }
@@ -100,7 +113,7 @@ export class ExternalStages {
 
   /** The values an update writes; an update computed from the row is refused. */
   public updateValue(stage: QueryStage<"update">): object {
-    if (stage.options.by === "function") {
+    if (UpdatesByFunction(stage)) {
       throw ExternalMapperRefusal(this.collection);
     }
     return stage.args[0];
@@ -112,7 +125,7 @@ export class ExternalStages {
   }
 
   public beforeStage(stage: QueryStage) {
-    if (!RunsOnRawDocuments(stage)) {
+    if (!RAW_STAGES.has(stage.stage)) {
       this.normalize();
     }
   }
@@ -179,7 +192,7 @@ export class ExternalStages {
 
   /** Reads fewer documents ahead of a filter that is checked on the normalized rows. */
   private narrow(filter: BsonValue) {
-    const bounds = this.isRaw && StoredBounds(this.collection, filter);
+    const bounds = !this.isNormalized && StoredBounds(this.collection, filter);
     if (bounds) {
       this.pipeline.push({ $match: { $expr: bounds } });
     }
@@ -207,7 +220,7 @@ export class ExternalStages {
 
   /** Pushes a filter's native match and answers true, or narrows the documents, normalizes and answers false. */
   public async filter(predicate: QueryStage<"func">): Promise<boolean> {
-    if (this.isRaw) {
+    if (!this.isNormalized) {
       const compiled = await this.compiledFilter(predicate);
       const native = NativeFilter(this.collection, compiled);
       if (native) {
@@ -250,7 +263,7 @@ export class ExternalStages {
     const { field } = stage.options;
     const isNumberField =
       field !== undefined && this.collection.fields[field]?.kind === "number";
-    if (!this.isRaw || !isNumberField) {
+    if (this.isNormalized || !isNumberField) {
       this.normalize();
       return false;
     }

@@ -23,7 +23,7 @@ import {
   READS,
 } from "./external-descriptor";
 import { StoredUuid, UuidText } from "./external-uuid";
-import { isObjectInstance, ownEntry } from "./utils";
+import { isObjectInstance, isString, ownEntry, PRIMARY_KEY } from "./utils";
 
 /** A document of BSON values, as a compiled query expression or a document the driver answered. */
 export interface BsonDocument {
@@ -56,7 +56,6 @@ export type BsonValue =
 
 type KeyValue = ObjectId | UUID | Long | Date | Document | string | number;
 
-const ID_FIELD = "_id";
 const OBJECT_ID_TEXT = /^[0-9a-f]{24}$/i;
 const UUID_TEXT =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -98,16 +97,18 @@ function ParseDateKey(text: string): KeyValue | undefined {
 
 /** Whether a parsed key holds a `$`-prefixed field at any depth, which MongoDB reads as an operator. */
 function HoldsOperator(value: Document): boolean {
-  return Object.entries(value).some(
+  return Object.entries<unknown>(value).some(
     ([field, inner]) =>
-      field.startsWith("$") || (isPlainRecord(inner) && HoldsOperator(inner)),
+      field.startsWith("$") || (IsPlainDocument(inner) && HoldsOperator(inner)),
   );
 }
 
 function ParseObjectKey(text: string): KeyValue | undefined {
   try {
     const parsed: unknown = BSON.EJSON.parse(text, CANONICAL);
-    return isPlainRecord(parsed) && !HoldsOperator(parsed) ? parsed : undefined;
+    return IsPlainDocument(parsed) && !HoldsOperator(parsed)
+      ? parsed
+      : undefined;
   } catch {
     return undefined;
   }
@@ -122,20 +123,6 @@ const KEY_PARSERS: Record<KeyClass, (text: string) => KeyValue | undefined> = {
   object: ParseObjectKey,
   date: ParseDateKey,
 };
-
-const KEY_PARSER_BY_CLASS = new Map(Object.entries(KEY_PARSERS));
-
-/** Tells whether a key bound is a scalar, the only kind of value `KeyText` renders. */
-export function IsKeyScalar(
-  value: unknown,
-): value is string | number | boolean | bigint {
-  return (
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean" ||
-    typeof value === "bigint"
-  );
-}
 
 export function KeyText(value: BsonValue): string | undefined {
   if (isObjectInstance(value) || value === null || value === undefined) {
@@ -152,7 +139,7 @@ export function KeyValues(key: KeyClass, keys: BsonValue[]): KeyValue[] {
   return keys
     .map((value) => KeyText(value))
     .filter((text): text is string => text !== undefined)
-    .map((text) => KEY_PARSER_BY_CLASS.get(key)?.(text))
+    .map((text) => KEY_PARSERS[key](text))
     .filter((value): value is KeyValue => value !== undefined);
 }
 
@@ -329,19 +316,7 @@ export function ConstantKind(value: BsonValue): DeclaredKind | undefined {
 }
 
 function FieldOf(value: BsonValue): string | undefined {
-  const text = ConstantKind(value) === "string" ? KeyText(value) : undefined;
-  return text === undefined ? undefined : ROOT_FIELD.exec(text)?.[1];
-}
-
-export function IsCompiledExpression(value: BsonValue): boolean {
-  const text = ConstantKind(value) === "string" ? KeyText(value) : undefined;
-  if (text !== undefined) {
-    return text.startsWith("$");
-  }
-  return (
-    IsPlainDocument(value) &&
-    Object.keys(value).some((key) => key.startsWith("$") && key !== "$literal")
-  );
+  return isString(value) ? ROOT_FIELD.exec(value)?.[1] : undefined;
 }
 
 function FieldCandidates(
@@ -396,7 +371,7 @@ function Candidates(
   field: string,
   constant: BsonValue,
 ): BsonValue[] | undefined {
-  if (field === ID_FIELD) {
+  if (field === PRIMARY_KEY) {
     return collection.key && ConstantKind(constant) === "string"
       ? StoredKeys(collection.key, [constant])
       : undefined;
@@ -459,7 +434,10 @@ function NativeComparison(
 ): Document | undefined {
   const comparison = ComparisonOf(expression);
   const compare = comparison && COMPARISONS.get(comparison.operator);
-  if (!compare || IsCompiledExpression(comparison.operand)) {
+  if (
+    !compare ||
+    (isString(comparison.operand) && comparison.operand.startsWith("$"))
+  ) {
     return undefined;
   }
   const { field, operand } = comparison;
@@ -500,7 +478,7 @@ const UNCHANGED_READS: Partial<
 };
 
 function SortsAsRead(collection: ExternalCollection, field: string): boolean {
-  if (field === ID_FIELD) {
+  if (field === PRIMARY_KEY) {
     return collection.key !== undefined;
   }
   const descriptor = ownEntry(collection.fields, field);
@@ -537,7 +515,7 @@ export function ComparesNatively(
   collection: ExternalCollection,
   field: string,
 ): boolean {
-  if (field === ID_FIELD) {
+  if (field === PRIMARY_KEY) {
     return collection.key === "string";
   }
   const descriptor = ownEntry(collection.fields, field);
@@ -545,13 +523,6 @@ export function ComparesNatively(
   return (
     descriptor !== undefined &&
     descriptor.nativeTypes.every((type) => compared.includes(type))
-  );
-}
-
-/** Whether a parsed value is a plain object; its values are whatever the parser produced. */
-function isPlainRecord(value: unknown): value is Document {
-  return (
-    value instanceof Object && Object.getPrototypeOf(value) === Object.prototype
   );
 }
 
@@ -587,7 +558,7 @@ export function RenderOutput(
   const rendered: BsonDocument = {};
   for (const [key, entry] of Object.entries(value)) {
     rendered[key] =
-      hasObjectKeys && key === ID_FIELD && IsPlainDocument(entry)
+      hasObjectKeys && key === PRIMARY_KEY && IsPlainDocument(entry)
         ? BSON.EJSON.stringify(entry, CANONICAL)
         : RenderOutput(entry, hasObjectKeys);
   }

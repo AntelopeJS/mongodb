@@ -1,5 +1,5 @@
 import { BSON, type Document } from "mongodb";
-import type { QueryStage } from "@antelopejs/interface-database/common";
+import type { IndexBound } from "@antelopejs/interface-database/common";
 
 import { DeclaredIndexFields } from "./schema";
 import {
@@ -11,15 +11,13 @@ import {
   PRIMARY_KEY,
 } from "./utils";
 
-type RangeBound = QueryStage<"between">["args"][number];
-
 const NOT_A_STRING = { $not: { $gte: "" } };
 
 const IS_DEFAULT_INSTANCE = { $lte: [`$${INSTANCE_FIELD}`, null] };
 
 const MOST_STAGES_OF_RANGE = 2;
 
-const BOUND_TYPES: ((bound: RangeBound) => boolean)[] = [
+const BOUND_TYPES: ((bound: IndexBound) => boolean)[] = [
   (bound) => bound instanceof Date,
   (bound) => isString(bound),
   (bound) => Number.isFinite(bound),
@@ -33,8 +31,8 @@ const BOUND_TYPES: ((bound: RangeBound) => boolean)[] = [
  */
 export function RangeBounds(
   field: string,
-  low: RangeBound,
-  high: RangeBound,
+  low: IndexBound,
+  high: IndexBound,
 ): Document | undefined {
   return BOUND_TYPES.some((isOfType) => isOfType(low) && isOfType(high))
     ? { [field]: { $gte: low, $lt: high } }

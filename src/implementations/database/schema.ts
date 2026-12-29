@@ -7,10 +7,8 @@ import type {
 import { ownEntry } from "./utils";
 import { IsExternal } from "../../config";
 import { InitializeSchema } from "../../connection";
-import {
-  type ExternalCollection,
-  RegisterExternalSchema,
-} from "./external-registration";
+import type { ExternalCollection } from "./external-descriptor";
+import { RegisterExternalSchema } from "./external-registration";
 import {
   CancelSchemaInitialization,
   StartSchemaInitialization,

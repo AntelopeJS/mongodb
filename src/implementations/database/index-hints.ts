@@ -178,7 +178,8 @@ interface NestedQuery {
   pipeline: Document[];
 }
 
-interface LookupFields {
+/** The fields a `$lookup` compares, and the one it writes. */
+export interface LookupFields {
   localField: string;
   foreignField: string;
   as: string;

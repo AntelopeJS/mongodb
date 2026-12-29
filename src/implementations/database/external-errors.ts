@@ -1,17 +1,12 @@
-import { type Document, MongoBulkWriteError, MongoServerError } from "mongodb";
+import { MongoBulkWriteError, MongoServerError } from "mongodb";
 import { DuplicateKeyError } from "@antelopejs/interface-database";
 
-import { isDocument, isString } from "./utils";
+import { isDocument, isString, PRIMARY_KEY } from "./utils";
 
 /** What went wrong with a write, in terms a caller can act on without reading MongoDB codes. */
 export type ExternalWriteErrorKind = "invalid" | "forbidden";
 
-/**
- * A write to an external collection the database, or the adapter on its behalf, refused.
- *
- * It carries what a later mapping to an HTTP status needs, the kind and the fields, without
- * importing anything an interface package defines; the message is written to be read as it is.
- */
+/** A write to an external collection the database, or the adapter on its behalf, refused. */
 export class ExternalWriteError extends Error {
   public readonly kind: ExternalWriteErrorKind;
   public readonly fields: string[];
@@ -58,43 +53,14 @@ const DUPLICATE_KEY_CODE = 11000;
 const VALIDATION_CODE = 121;
 const UNAUTHORIZED_CODE = 13;
 const PRIMARY_INDEX = "_id_";
-const PRIMARY_KEY = "_id";
 const DUPLICATE_INDEX_PATTERN = / index: (.+?)(?: collation: \{.+?\})? dup key/;
 
-/** What a refusal says, from the server error or, for a bulk write, its first write error. */
-interface ServerFailure {
-  code: number;
-  message: string;
-  errInfo?: Document;
-  /** The fields of the index a duplicate key broke. */
-  keyFields: string[];
-}
-
-function FailureOf(error: MongoServerError): ServerFailure {
-  const [first] =
-    error instanceof MongoBulkWriteError ? [error.writeErrors].flat() : [];
-  const failed: unknown = first ? first.err : error;
-  const keyPattern: unknown = isDocument(failed)
-    ? failed.keyPattern
-    : undefined;
-  const keyFields = isDocument(keyPattern) ? Object.keys(keyPattern) : [];
-  return first
-    ? {
-        code: Number(first.code),
-        message: first.errmsg ?? error.message,
-        errInfo: first.errInfo,
-        keyFields,
-      }
-    : {
-        code: Number(error.code),
-        message: error.message,
-        errInfo: error.errInfo,
-        keyFields,
-      };
-}
-
-function ValidatorFields(error: ServerFailure): string[] {
-  const details: unknown = error.errInfo?.details;
+function ValidatorFields(error: MongoServerError): string[] {
+  const errInfo =
+    (error instanceof MongoBulkWriteError
+      ? [error.writeErrors].flat()[0]?.errInfo
+      : undefined) ?? error.errInfo;
+  const details: unknown = errInfo?.details;
   const rules: unknown = isDocument(details)
     ? details.schemaRulesNotSatisfied
     : undefined;
@@ -126,15 +92,17 @@ function ValidatorFields(error: ServerFailure): string[] {
 
 const MAPPINGS = new Map<
   number,
-  (error: ServerFailure, collection: string) => Error
+  (error: MongoServerError, collection: string) => Error
 >([
   [
     DUPLICATE_KEY_CODE,
     (error) => {
       const index = DUPLICATE_INDEX_PATTERN.exec(error.message)?.[1];
+      const keyPattern: unknown = error.keyPattern;
+      const keyFields = isDocument(keyPattern) ? Object.keys(keyPattern) : [];
       return new DuplicateKeyError(
         index === undefined || index === PRIMARY_INDEX ? PRIMARY_KEY : index,
-        error.keyFields,
+        keyFields,
       );
     },
   ],
@@ -170,7 +138,6 @@ export function ExternalWriteFailure(error: Error, collection: string): Error {
   if (!(error instanceof MongoServerError)) {
     return error;
   }
-  const failure = FailureOf(error);
-  const mapping = MAPPINGS.get(failure.code);
-  return mapping ? mapping(failure, collection) : error;
+  const mapping = MAPPINGS.get(Number(error.code));
+  return mapping ? mapping(error, collection) : error;
 }
