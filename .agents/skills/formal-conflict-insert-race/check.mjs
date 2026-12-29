@@ -13,13 +13,11 @@ const out = mkdtempSync(path.join(tmpdir(), "formal-conflict-insert-race-"));
 /** @type {import("node:child_process").ChildProcess | undefined} */
 let running;
 
-/** Removes the scratch folder and exits with `code`. */
 function finish(/** @type {number} */ code) {
   rmSync(out, { recursive: true, force: true });
   process.exit(code);
 }
 
-/** On `signal`, kills the running child, removes the scratch folder and exits with `code`. */
 function stopOn(/** @type {NodeJS.Signals} */ signal, /** @type {number} */ code) {
   process.on(signal, () => {
     running?.kill(signal);
@@ -27,7 +25,6 @@ function stopOn(/** @type {NodeJS.Signals} */ signal, /** @type {number} */ code
   });
 }
 
-/** Spawns `command` with `args` and resolves with its exit code, or `TOOL_ERROR` when it cannot start. */
 function run(/** @type {string} */ command, /** @type {string[]} */ args) {
   return new Promise(/** @param {(code: number) => void} resolve */ (resolve) => {
     const child = spawn(command, args, { stdio: "inherit" });

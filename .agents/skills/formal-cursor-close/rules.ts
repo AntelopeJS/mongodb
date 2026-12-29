@@ -54,7 +54,7 @@ export function scenarios(limits: Limits): Scenario[] {
 }
 
 /** A rule returns what it saw break, one line each, or nothing. */
-export type Rule = (run: Run) => string[];
+type Rule = (run: Run) => string[];
 
 export const RULES = {
   CallsSettle: (run) =>

@@ -63,13 +63,12 @@ interface Options {
 let judged = false;
 
 async function barrierState(schemaId: string): Promise<string> {
-  const unsettled = "still pending";
   return Promise.race([
     SchemaInitialized(schemaId).then(
       () => "open",
       (error: unknown) => `rejected (${String(error)})`,
     ),
-    new Promise<string>((resolve) => setImmediate(() => resolve(unsettled))),
+    new Promise<string>((resolve) => setImmediate(() => resolve("still pending"))),
   ]);
 }
 
@@ -140,7 +139,6 @@ function register(
     query.superseded ||= !query.passedBarrier;
     query.inFlight ||= query.passedBarrier;
   }
-  run.latest = declaration;
   actor.run(name, () => Schemas.register(run.schemaId, declaration));
 }
 
@@ -156,7 +154,6 @@ async function runScenario(
     schemaId,
     earlier: scenario.earlier,
     earlierIsPublished: scenario.earlierIsPublished,
-    latest: scenario.first,
     declarations: [],
     queries: [],
     barrier: "",
@@ -173,7 +170,7 @@ async function runScenario(
     }
     database.trace.length = 0;
   }
-  database.step = (_label, apply) => schedule.step().then(apply);
+  database.step = (apply) => schedule.step().then(apply);
   const issue = (at: number): void => {
     const action = scenario.later[at];
     if (!action) {
@@ -350,16 +347,6 @@ function parseOptions(): Options {
   };
 }
 
-/**
- * Checks that a query on a schema and the index builds of that schema's
- * registrations never race (see SKILL.md). Drives the real
- * `Schemas.register`, `RunQuery` and `InitializeSchema` of `src/`,
- * compiled with this folder by `check.mjs`, against the in-memory database
- * of `fake-mongo.ts`.
- * fast-check draws the scenarios and `explore.ts` runs each under every
- * order of its steps. Exits 0 when every rule matches the record in
- * SKILL.md, 1 when a rule changed, and 2 when the check could not run.
- */
 async function main(): Promise<number> {
   const options = parseOptions();
   if (options.shard !== undefined) {

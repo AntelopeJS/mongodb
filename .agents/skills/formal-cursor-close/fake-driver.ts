@@ -9,10 +9,10 @@ export interface Source {
 }
 
 /** Releases a step when the explorer picks it; `apply` runs it. */
-export type Step = <Result>(apply: () => Result) => Promise<Result>;
+type Step = <Result>(apply: () => Result) => Promise<Result>;
 
 /** A cursor id as the driver names it: `isZero` tells a cursor the server has finished. */
-export class CursorId {
+class CursorId {
   readonly value: number;
 
   constructor(value: number) {
@@ -128,12 +128,12 @@ export class Server {
 }
 
 /**
- * The driver cursor `collection.aggregate` returns, as the driver (6.21)
+ * The driver cursor `collection.aggregate` returns, as the mongodb driver
  * behaves in front of the server. A `close()` that lands between a request's
  * two steps finds the cursor id still unknown to the client, so it ends the
  * session and kills nothing, and the answer then names a live server cursor.
  */
-export class FakeCursor {
+class FakeCursor {
   private readonly server: Server;
   private known: CursorId | undefined;
   private started = false;
@@ -147,10 +147,6 @@ export class FakeCursor {
   /** The id the driver learned from the server's answer; unknown while the first aggregate is in flight. */
   get id(): CursorId | undefined {
     return this.known;
-  }
-
-  get readPreference(): undefined {
-    return undefined;
   }
 
   readBufferedDocuments(number: number): Document[] {
@@ -167,9 +163,6 @@ export class FakeCursor {
         return null;
       }
       await this.fetch();
-      if (this.closed) {
-        break;
-      }
     }
     return this.buffer.shift() ?? null;
   }
@@ -193,8 +186,10 @@ export class FakeCursor {
     }
     const known = this.known;
     server.trace.push(`driver: sends ${first ? "the aggregate" : "a getMore"}`);
-    const batch = await server.step(() => (first ? server.aggregate() : this.runGetMore(known)));
-    const answer = batch === "waits" ? await this.waitForEvent(known) : batch;
+    const answer =
+      first || !known
+        ? await server.step(() => server.aggregate())
+        : await this.getMore(known.value);
     await server.step(() => {
       this.known = new CursorId(answer.id);
       this.buffer = answer.docs;
@@ -204,19 +199,17 @@ export class FakeCursor {
     });
   }
 
-  private runGetMore(known: CursorId | undefined): Batch | "waits" {
-    if (!known || known.isZero()) {
-      return { docs: [], id: 0 };
+  private async getMore(id: number): Promise<Batch> {
+    const batch = await this.server.step(() => this.server.getMore(id));
+    if (batch !== "waits") {
+      return batch;
     }
-    return this.server.getMore(known.value);
-  }
-
-  private async waitForEvent(known: CursorId | undefined): Promise<Batch> {
-    const id = known?.value ?? 0;
     await new Promise<void>((wake) => this.server.park(id, wake));
     return this.server.step(() => {
       if (!this.server.cursors.has(id)) {
-        throw new Error("MongoServerError: Executor error during getMore :: caused by :: operation was interrupted");
+        throw new Error(
+          "MongoServerError: Executor error during getMore :: caused by :: operation was interrupted",
+        );
       }
       const again = this.server.getMore(id);
       return again === "waits" ? { docs: [], id } : again;
@@ -241,7 +234,7 @@ export class FakeCollection {
 }
 
 /** The database the pre-image check and the `killCursors` command reach. */
-export class FakeDatabase {
+class FakeDatabase {
   private readonly server: Server;
 
   constructor(server: Server) {

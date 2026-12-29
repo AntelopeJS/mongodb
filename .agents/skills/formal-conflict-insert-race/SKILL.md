@@ -39,7 +39,7 @@ A line that names a changed rule matches `^(?:BROKEN|HOLDS) +(\w+)`, and a recor
 
 ## When to run it
 
-Run `--full` when a change touches a file under "Coverage record" or this folder. CI runs the CI bounds on every push, through `formal-checks` in `.github/workflows/ci.yml`.
+Run `--full` when a change touches a file under "Coverage record" or this folder. CI runs the CI bounds through `formal-checks` in `.github/workflows/ci.yml` when a pull request touches its watched paths or this folder, and on full-tier, merge-queue, main-push and scheduled runs.
 
 ## The rules
 
@@ -56,11 +56,9 @@ A scenario is 1 to 3 writers that each insert one to three of the ids `a`, `b` a
 
 The fake enforces the unique `_id_` index, so one row per `_id` holds by construction and `ConflictInsertsApply` judges that the rows are there. A finding is judged by its rule name alone, so a finding that gets worse in the same rule stays green. `DuplicateOnlyForForeignId` bounds F1: the same refusal with no delete breaks it.
 
-## Findings at 5a4e815
+## Findings
 
-**F1, a delete and a re-insert between two attempts refuse a writer for its own `_id` (`DuplicateOnlyForForeignIdUnderDeletes`).** `UpsertAll` throws when operation `k` is refused twice in a row, to tell an `_id` another instance holds from a lost race (conflict-upsert.ts:30). A delete that lands between the two attempts breaks that test: the shortest counterexample starts with a row `c` of the writers' instance, `w1` and `w3` inserting `c`, `w2` inserting `b,c`, and a deleter removing `c` twice. The first removal clears `c`; `w1` and `w3` look for `c` and find none; `w1` writes it; `w3` is refused. The second removal clears it again; `w2` and `w3` look and find none; `w2` writes `c`; `w3` is refused a second time at the same operation and throws. `w3` rejects with `DuplicateKeyError` although `c` belongs to its own instance. The code's TSDoc names this case. The replay ran `dist/` against a mongod 8.0.8: eight writers each called `UpsertAll` with one `updateOne` upsert of `{ _id: "x", _instance: "tenant" }` while a loop deleted that row, for 3,000 rounds. It printed `343 writers refused as a duplicate on an _id no other instance holds`. Whether a conflict insert should then retry until it applies, or keep the documented refusal, is the owner's call.
-
-Neither finding is filed as an issue yet.
+**F1, a delete and a re-insert between two attempts refuse a writer for its own `_id` (`DuplicateOnlyForForeignIdUnderDeletes`).** `UpsertAll` throws when operation `k` is refused twice in a row, to tell an `_id` another instance holds from a lost race (conflict-upsert.ts). A delete that lands between the two attempts breaks that test: the shortest counterexample starts with a row `c` of the writers' instance, `w1` and `w3` inserting `c`, `w2` inserting `b,c`, and a deleter removing `c` twice. The first removal clears `c`; `w1` and `w3` look for `c` and find none; `w1` writes it; `w3` is refused. The second removal clears it again; `w2` and `w3` look and find none; `w2` writes `c`; `w3` is refused a second time at the same operation and throws. `w3` rejects with `DuplicateKeyError` although `c` belongs to its own instance. The code's TSDoc names this case. The replay ran `dist/` against a mongod 8.0.8: eight writers each called `UpsertAll` with one `updateOne` upsert of `{ _id: "x", _instance: "tenant" }` while a loop deleted that row, for 3,000 rounds. It printed `343 writers refused as a duplicate on an _id no other instance holds`. Whether a conflict insert should then retry until it applies, or keep the documented refusal, is the owner's call.
 
 ## Real bug or modeling error
 
@@ -83,11 +81,11 @@ Replay a counterexample on `dist/`, built by `pnpm run build`, against a real mo
 | --- | --- |
 | conflict insert | `insert` (implementations/database/selection.ts), `UPSERTS` and `identityFilter` (implementations/database/conflict-upsert.ts), `RunQuery` (implementations/database/query.ts) |
 | plain inserts | `InsertUntilHeld` (implementations/database/conflict-upsert.ts) |
-| resume | `UpsertAll` (implementations/database/conflict-upsert.ts), `PrimaryKeyDuplicateAt` (implementations/database/indexes.ts:91) |
+| resume | `UpsertAll` (implementations/database/conflict-upsert.ts), `PrimaryKeyDuplicateAt` (implementations/database/indexes.ts) |
 | driver | `Connect` and `GetCollection` (connection.ts) over `fake-collection.ts` |
 | order of the steps | `exploreOrders` (.agents/skills/formal-query-index-rebuild/explore.ts) |
 
-The sync commit is `5a4e815` on AntelopeJS/mongodb `next`.
+The sync commit is `51db683` on AntelopeJS/mongodb `main`.
 
 ## Bounds and what is left out
 

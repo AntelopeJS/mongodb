@@ -2,7 +2,7 @@ import { MongoClient } from "mongodb";
 
 import { SetOptions } from "../../../src/config";
 import { Connect } from "../../../src/connection";
-import { FakeCollection, Store } from "./fake-collection";
+import { Store } from "./fake-collection";
 
 const URL = "mongodb://fake";
 const DATABASE = "formal";
@@ -18,7 +18,7 @@ export const server = { store: new Store() };
  * Connects an owned instance whose every collection is the fake one.
  */
 export async function connectFake(): Promise<void> {
-  const current = { collection: () => new FakeCollection(server.store) };
+  const current = { collection: () => server.store };
   const client = { db: () => current, close: async () => undefined };
   Reflect.set(MongoClient, "connect", async () => client);
   SetOptions({ url: URL, database: DATABASE });

@@ -10,7 +10,6 @@ import { Schemas } from "../../../src/implementations/database/schema";
 import { AllowSchemaInitializations, DrainSchemaInitializations } from "../../../src/schema-initialization";
 import {
   type Answer,
-  type Comparison,
   emptiesGroup,
   type Field,
   filterOf,
@@ -53,11 +52,7 @@ const RULES = ["AnswersReference", "NeverFailsPipeline"] as const;
 /** Rules the code breaks today; SKILL.md records each one. */
 const FINDINGS: ReadonlySet<string> = new Set<(typeof RULES)[number]>([]);
 
-const SIGNALS = [
-  ["SIGINT", 130],
-  ["SIGTERM", 143],
-  ["SIGHUP", 129],
-] as const;
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 /** The mongod this run started, so a signal can stop it. */
 let running: MongoMemoryServer | undefined;
@@ -69,13 +64,6 @@ const DEFINITION: SchemaDefinition = { [TABLE]: { fields: {}, indexes: {} } };
 
 const schema = new Schema<{ rows: Row }>(SCHEMA, DEFINITION);
 
-const COMPARE: Record<Comparison, (value: ValueProxy<number>, threshold: number) => ValueProxy<boolean>> = {
-  gt: (value, threshold) => value.gt(threshold),
-  lt: (value, threshold) => value.lt(threshold),
-  eq: (value, threshold) => value.eq(threshold),
-  ne: (value, threshold) => value.ne(threshold),
-};
-
 const REDUCE: Record<Reduction, (rows: Stream<Row>) => Reduced> = {
   count: (rows) => rows.count(),
   sum: (rows) => rows.sum("n"),
@@ -86,7 +74,7 @@ const REDUCE: Record<Reduction, (rows: Stream<Row>) => Reduced> = {
 };
 
 function keep(rows: Stream<Row>, filter: Filter): Stream<Row> {
-  return rows.filter((row) => COMPARE[filter.comparison](row.key("n"), filter.threshold));
+  return rows.filter((row) => row.key("n")[filter.comparison](filter.threshold));
 }
 
 /** The value of one field of the mapper, from the stream of the rows of a group. */
@@ -325,9 +313,9 @@ async function main(): Promise<number> {
   return changed ? EXIT.changed : EXIT.ok;
 }
 
-for (const [signal, code] of SIGNALS) {
+for (const signal of SIGNALS) {
   process.on(signal, () => {
-    void (running?.stop() ?? Promise.resolve()).finally(() => process.exit(code));
+    void (running?.stop() ?? Promise.resolve()).finally(() => process.exit(EXIT.tool));
   });
 }
 process.on("exit", () => {

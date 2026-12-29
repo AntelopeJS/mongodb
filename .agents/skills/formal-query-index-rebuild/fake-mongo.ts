@@ -7,7 +7,7 @@ const INDEX_OPTIONS_CONFLICT = 85;
 const INDEX_KEY_SPECS_CONFLICT = 86;
 
 /** One index of a collection: its name, its key fields in order, and whether it is unique. */
-export interface PhysicalIndex {
+interface PhysicalIndex {
   name: string;
   key: string[];
   unique: boolean;
@@ -23,7 +23,7 @@ export interface Read {
 }
 
 /** Releases a step when the explorer picks it; `apply` runs it. */
-export type Step = <Result>(label: string, apply: () => Result) => Promise<Result>;
+type Step = <Result>(apply: () => Result) => Promise<Result>;
 
 /** The actor whose code makes a driver call: a registration's build or a query. */
 export const actor = new AsyncLocalStorage<string>();
@@ -118,12 +118,12 @@ export class FakeDatabase {
   readonly reads = new Map<string, Read>();
   /** How many registrations of the schema the scenario has made. */
   registrations = 0;
-  step: Step = (_label, apply) => Promise.resolve().then(apply);
+  step: Step = (apply) => Promise.resolve().then(apply);
 
   /** Runs a step labelled with its actor and records it in the trace. */
   call<Result>(label: string, apply: () => Result): Promise<Result> {
     const line = `${actor.getStore() ?? "setup"}: ${label}`;
-    return this.step(line, () => {
+    return this.step(() => {
       try {
         const result = apply();
         this.trace.push(line);
@@ -164,11 +164,8 @@ export class FakeDatabase {
     });
   }
 
-  /** Answers `collMod`, and `listIndexes` as a replica set does when no index is being built. */
-  command(command: { collMod: string } | { listIndexes: string }) {
-    if ("collMod" in command) {
-      return this.call(`collMod ${command.collMod}`, () => ({ ok: 1 }));
-    }
+  /** Answers `listIndexes` as a replica set does when no index is being built. */
+  command(command: { listIndexes: string }) {
     return this.listIndexes(command.listIndexes).then((firstBatch) => ({
       cursor: { firstBatch },
       operationTime: 1,

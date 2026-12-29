@@ -1,7 +1,3 @@
-interface Pending {
-  resolve: () => void;
-}
-
 interface Choice {
   pick: number;
   options: number;
@@ -20,7 +16,7 @@ function settle(): Promise<void> {
 /** One run of a scenario: it releases steps in the order `prefix` names, then oldest first. */
 export class Schedule {
   readonly choices: Choice[] = [];
-  private readonly pending: Pending[] = [];
+  private readonly pending: (() => void)[] = [];
   private readonly prefix: number[];
 
   constructor(prefix: number[]) {
@@ -29,7 +25,7 @@ export class Schedule {
 
   /** Resolves when the explorer releases this step. */
   step(): Promise<void> {
-    return new Promise((resolve) => this.pending.push({ resolve }));
+    return new Promise((resolve) => this.pending.push(resolve));
   }
 
   /** Releases steps until none is pending. */
@@ -41,14 +37,14 @@ export class Schedule {
       }
       const pick = this.prefix[this.choices.length] ?? 0;
       this.choices.push({ pick, options: this.pending.length });
-      this.pending.splice(pick, 1)[0]?.resolve();
+      this.pending.splice(pick, 1)[0]?.();
     }
   }
 }
 
 function nextPrefix(choices: Choice[]): number[] | undefined {
   for (let depth = choices.length - 1; depth >= 0; depth -= 1) {
-    const { pick, options } = choices[depth] ?? { pick: 0, options: 0 };
+    const { pick, options } = choices[depth];
     if (pick + 1 < options) {
       return [...choices.slice(0, depth).map((choice) => choice.pick), pick + 1];
     }

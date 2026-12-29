@@ -16,7 +16,7 @@ const MAX_LATER_ACTIONS = 3;
 export type QueryKind = "read" | "listInstances";
 
 /** A registration of the schema, or a query on it. */
-export type Action = { register: SchemaDefinition } | { query: QueryKind };
+type Action = { register: SchemaDefinition } | { query: QueryKind };
 
 /**
  * What the explorer runs under every order: the indexes a former start
@@ -51,7 +51,6 @@ export interface Run {
   schemaId: string;
   earlier: SchemaDefinition | undefined;
   earlierIsPublished: boolean;
-  latest: SchemaDefinition;
   /** Every registration of the run, in order. */
   declarations: SchemaDefinition[];
   queries: Query[];
@@ -192,7 +191,7 @@ export const RULES = {
     run.queries.filter((query) => query.inFlight).flatMap((query) => readProblems(query, run)),
   SettledMatchesLatest: (run) => [
     ...(run.barrier === "open" ? [] : [`the barrier is ${run.barrier}`]),
-    ...mismatches(run.settled, run.latest, run.schemaId).map(
+    ...mismatches(run.settled, run.declarations.at(-1) ?? {}, run.schemaId).map(
       (problem) => `settled ${problem}`,
     ),
   ],

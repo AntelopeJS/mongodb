@@ -5,7 +5,7 @@ description: Exhaustive interleaving check, with a step scheduler, of closing a 
 
 # Formal check: closing a cursor during its read
 
-A caller reads a query cursor with `ReadCursor(reqId, stages)` and ends it with `CloseCursor(reqId)`, which can land at any moment: while the query waits for its schema, with the first `aggregate` in flight, between two reads, during a `getMore`, while a change stream waits for an event. The mongodb driver (6.21) ends a cursor's session when `close()` runs before the first `aggregate` has answered, and the cursor id is still unknown, so it kills nothing; the `aggregate` then opens a server cursor that stays until MongoDB's idle timeout (#116). `firstRow` kills that cursor once the answer names it. A break here leaks server cursors, or runs a read after the caller closed.
+A caller reads a query cursor with `ReadCursor(reqId, stages)` and ends it with `CloseCursor(reqId)`, which can land at any moment: while the query waits for its schema, with the first `aggregate` in flight, between two reads, during a `getMore`, while a change stream waits for an event. The mongodb driver ends a cursor's session when `close()` runs before the first `aggregate` has answered, and the cursor id is still unknown, so it kills nothing; the `aggregate` then opens a server cursor that stays until MongoDB's idle timeout (#116). `firstRow` kills that cursor once the answer names it. A break here leaks server cursors, or runs a read after the caller closed.
 
 The check runs the real `ReadCursor` and `CloseCursor` of `src/`, compiled with this folder, against `fake-driver.ts`: an in-memory server and the driver cursor in front of it. Each request is two steps, which the explorer of `formal-query-index-rebuild` (`../formal-query-index-rebuild/explore.ts`) releases in any order against the others: the server runs it, then its answer reaches the client. A `close()` that lands between the two finds the cursor id unknown and kills nothing. The consumer reads in a row and stops reading once it has called the close, as `IterableCursor` of interface-database does (`return()` ends the cursor and never reads again). The scenarios are enumerated, not drawn.
 
@@ -39,7 +39,7 @@ A line that names a changed rule matches `^(?:BROKEN|HOLDS) +(\w+)`, and a recor
 
 ## When to run it
 
-Run `--full` when a change touches a file under "Coverage record" or this folder. CI runs the CI bounds on every push, through `formal-checks` in `.github/workflows/ci.yml`.
+Run `--full` when a change touches a file under "Coverage record" or this folder. CI runs the CI bounds through `formal-checks` in `.github/workflows/ci.yml` when a pull request touches its watched paths or this folder, and on full-tier, merge-queue, main-push and scheduled runs.
 
 ## The rules
 
@@ -57,7 +57,7 @@ None. Every rule holds at the sync commit.
 
 ## Real bug or modeling error
 
-The fake answers like the driver and mongod 8.0.8 for the calls a query cursor makes. The driver facts it relies on were probed on a mongod 8.0.8 replica set with driver 6.21, with a `failCommand` failpoint that held the first `aggregate` for 400 ms:
+The fake answers like the driver and mongod 8.0.8 for the calls a query cursor makes. The driver facts it relies on were probed on a mongod 8.0.8 replica set (originally with driver 6.21 and re-verified on driver 7 by `src/test/close-cursor-in-flight.test.ts`), with a `failCommand` failpoint that held the first `aggregate` for 400 ms:
 
 - a `close()` during the first `aggregate` leaves `cursor.id` undefined, and the `aggregate` then opens a server cursor: one open cursor in `$currentOp` with `idleCursors`;
 - the `next()` that was waiting then resolves the first row of a table, and `null` for a change stream, and `cursor.id` names the live cursor; a `killCursors` for that id closes it;
@@ -77,14 +77,14 @@ The fake models those answers and a `getMore` that reaches a killed cursor as `C
 
 | Part of the check | Code |
 | --- | --- |
-| read | `ReadCursor` and `openQuery` (implementations/database/query.ts:99-147), `readCursor`, `nextRow` and `firstRow` (implementations/database/pipeline-core.ts:172-223) |
-| close | `CloseCursor` (implementations/database/query.ts:149-153), `closeCursor` (implementations/database/pipeline-core.ts), `KillServerCursor` (implementations/database/held-rows.ts) |
-| pre-images | `RequirePreImages` (implementations/database/instance-scope.ts:63) |
+| read | `ReadCursor` and `openQuery` (implementations/database/query.ts), `readCursor`, `nextRow` and `firstRow` (implementations/database/pipeline-core.ts) |
+| close | `CloseCursor` (implementations/database/query.ts), `closeCursor` (implementations/database/pipeline-core.ts), `KillServerCursor` (implementations/database/held-rows.ts) |
+| pre-images | `RequirePreImages` (implementations/database/instance-scope.ts) |
 | driver | `Connect` and `GetCollection` (connection.ts) over `fake-driver.ts` |
 | schema barrier | `StartSchemaInitialization` and `SchemaInitialized` (schema-initialization.ts) |
 | order of the steps | `exploreOrders` (.agents/skills/formal-query-index-rebuild/explore.ts) |
 
-The sync commit is `5a4e815` on AntelopeJS/mongodb `next`.
+The sync commit is `51db683` on AntelopeJS/mongodb `main`.
 
 ## Bounds and what is left out
 
@@ -107,4 +107,3 @@ Each scratch change was applied to `src/` at the sync commit. Every run exited 1
 | `closeCursor` drops its cursor without calling `close()` | `BROKEN NoServerCursorAfterClose` |
 | `openQuery` answers a query that was closed while it was decoded | `BROKEN NoRequestAfterClose` |
 | `firstRow` kills the cursor again for ever after a close | `BROKEN CallsSettle` |
-| `CloseCursor` closes the query twice | none: a second close changes nothing, and the check exits 0 |

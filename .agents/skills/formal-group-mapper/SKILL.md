@@ -39,7 +39,7 @@ A line that names a changed rule matches `^(?:BROKEN|HOLDS) +(\w+)`, and a recor
 
 ## When to run it
 
-Run `--full` when a change touches a file under "Coverage record" or this folder. CI runs the CI bounds on every push, through `formal-checks` in `.github/workflows/ci.yml`.
+Run `--full` when a change touches a file under "Coverage record" or this folder. CI runs the CI bounds through `formal-checks` in `.github/workflows/ci.yml` when a pull request touches its watched paths or this folder, and on full-tier, merge-queue, main-push and scheduled runs.
 
 ## The rules
 
@@ -79,7 +79,7 @@ The check runs the translation on a real mongod, so the server answers are real;
 | query | `RunQuery` (implementations/database/query.ts) over a real mongod |
 | mapper | `DecodeFunction` (implementations/database/expression.ts) |
 
-The sync commit is `ac61a11`, the fix of ANT-3422 (AntelopeJS/mongodb#150).
+The sync commit is `51db683` on AntelopeJS/mongodb `main`.
 
 ## Bounds and what is left out
 
