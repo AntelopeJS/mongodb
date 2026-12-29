@@ -1,7 +1,4 @@
-import {
-  CROSS_INSTANCE,
-  type InstanceId,
-} from "@antelopejs/interface-database/schema";
+import type { InstanceId } from "@antelopejs/interface-database/schema";
 
 import { GetTableNames } from "./schema";
 import { GetCollection } from "../../connection";
@@ -12,19 +9,10 @@ import {
   normalizeInstanceId,
 } from "./utils";
 
-function rejectCrossInstance(action: string, value: InstanceId | undefined) {
-  if (value === CROSS_INSTANCE) {
-    throw new Error(
-      `${action} does not accept CROSS_INSTANCE: pass a string id or omit for the default instance`,
-    );
-  }
-}
-
 export async function CreateInstance(
   schemaId: string,
   id: InstanceId | undefined,
 ): Promise<string> {
-  rejectCrossInstance("createInstance", id);
   const instanceId = normalizeInstanceId(id);
   const collection = await GetCollection(BOOKKEEPING_COLLECTION);
   await collection.updateOne(
@@ -39,7 +27,6 @@ export async function DestroyInstance(
   schemaId: string,
   id: InstanceId | undefined,
 ): Promise<void> {
-  rejectCrossInstance("destroyInstance", id);
   const instanceId = normalizeInstanceId(id);
   await Promise.all(
     GetTableNames(schemaId).map(async (tableName) => {

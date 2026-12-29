@@ -49,11 +49,14 @@ export function InvalidValues(
   );
 }
 
-const DUPLICATE_KEY_CODE = 11000;
+export const DUPLICATE_KEY_CODE = 11000;
 const VALIDATION_CODE = 121;
 const UNAUTHORIZED_CODE = 13;
-const PRIMARY_INDEX = "_id_";
-const DUPLICATE_INDEX_PATTERN = / index: (.+?)(?: collation: \{.+?\})? dup key/;
+/** MongoDB's name for the primary key index of every collection. */
+export const PRIMARY_KEY_INDEX = "_id_";
+/** Where MongoDB names the refused index in an E11000 message. */
+export const DUPLICATE_INDEX_PATTERN =
+  / index: (.+?)(?: collation: \{.+?\})? dup key/;
 
 function ValidatorFields(error: MongoServerError): string[] {
   const errInfo =
@@ -101,7 +104,9 @@ const MAPPINGS = new Map<
       const keyPattern: unknown = error.keyPattern;
       const keyFields = isDocument(keyPattern) ? Object.keys(keyPattern) : [];
       return new DuplicateKeyError(
-        index === undefined || index === PRIMARY_INDEX ? PRIMARY_KEY : index,
+        index === undefined || index === PRIMARY_KEY_INDEX
+          ? PRIMARY_KEY
+          : index,
         keyFields,
       );
     },

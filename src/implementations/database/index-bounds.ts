@@ -15,8 +15,6 @@ const NOT_A_STRING = { $not: { $gte: "" } };
 
 const IS_DEFAULT_INSTANCE = { $lte: [`$${INSTANCE_FIELD}`, null] };
 
-const MOST_STAGES_OF_RANGE = 2;
-
 const BOUND_TYPES: ((bound: IndexBound) => boolean)[] = [
   (bound) => bound instanceof Date,
   (bound) => isString(bound),
@@ -197,7 +195,7 @@ export function PredicateBounds(
  */
 export function CountOnKeys(pipeline: Document[]): Document | undefined {
   const range: unknown = pipeline.at(-1)?.$match;
-  if (!isDocument(range) || pipeline.length > MOST_STAGES_OF_RANGE) {
+  if (!isDocument(range) || pipeline.length > 2) {
     return undefined;
   }
   const { $expr: inRange, ...bounds }: { $expr?: DecodedOperand } = range;

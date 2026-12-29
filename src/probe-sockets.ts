@@ -38,7 +38,6 @@ export class OwnedSockets {
     return OWNER.run(this, work);
   }
 
-  /** Destroys every owned socket. */
   shut(): void {
     for (const socket of this.sockets) {
       socket.destroy();

@@ -2,8 +2,6 @@ import assert from "node:assert";
 import {
   IsQuery,
   IsValueProxy,
-  type Query,
-  type ValueProxy,
   type ValueProxyOrValue,
 } from "@antelopejs/interface-database";
 import {
@@ -65,12 +63,6 @@ export function isPlainObject(value: QueryValue): value is QueryRecord {
 
 function isList(value: QueryValue): value is readonly QueryValue[] {
   return Array.isArray(value);
-}
-
-function isExpressionMarker(
-  value: QueryValue,
-): value is ValueProxy<unknown> | Query<unknown> {
-  return IsValueProxy(value) || IsQuery(value);
 }
 
 /**
@@ -368,15 +360,13 @@ class Expression {
     const [func] = this.stageNamed("arr_map").args;
     const tmp = Temporary();
     this.context.mapVarSources.set(`$$${tmp}`, this.value);
-    const result = {
+    return {
       $map: {
         input: this.value,
         as: tmp,
         in: await DecodeFunction(func, this.context, [`$$${tmp}`]),
       },
     };
-    this.context.mapVarSources.delete(`$$${tmp}`);
-    return result;
   }
   async stage_arr_filter() {
     const [func] = this.stageNamed("arr_filter").args;
@@ -403,8 +393,7 @@ class Expression {
       isString(this.value) &&
       isString(key) &&
       this.value.startsWith("$") &&
-      !key.startsWith("$") &&
-      !key.includes(".")
+      NamesField(key)
         ? `${this.value}.${key}`
         : { $getField: { field: key, input: this.value } };
     return def === undefined ? index : { $ifNull: [index, def] };
@@ -429,14 +418,7 @@ class Expression {
     };
   }
   stage_obj_has(fields: DecodedOperand) {
-    const keys = {
-      $map: {
-        input: { $objectToArray: this.value },
-        as: "temporary_entry",
-        in: "$$temporary_entry.k",
-      },
-    };
-    return { $setIsSubset: [fields, keys] };
+    return { $setIsSubset: [fields, this.stage_obj_keys()] };
   }
 }
 
@@ -479,7 +461,7 @@ export async function DecodeValue(
  * subquery anywhere in its tree.
  */
 export function IsConstantValue(value: QueryValue): boolean {
-  if (isExpressionMarker(value)) {
+  if (IsValueProxy(value) || IsQuery(value)) {
     return false;
   }
   if (isList(value)) {

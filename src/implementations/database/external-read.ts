@@ -534,7 +534,7 @@ export function IsPlainDocument<Value>(
   );
 }
 
-function RenderBinary(value: Binary): string | null {
+export function RenderBinary(value: Binary): string | null {
   return value.sub_type === UUID_SUBTYPE ? value.toUUID().toHexString() : null;
 }
 

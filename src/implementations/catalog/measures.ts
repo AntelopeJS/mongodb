@@ -58,7 +58,7 @@ async function EstimatedRows(collection: Collection): Promise<number | null> {
   }
 }
 
-/** The documents §3 reads: the whole collection under the threshold, else a `$sample`. */
+/** The documents a catalog measure reads: the whole collection under the threshold, else a `$sample`. */
 export async function SourceFor(name: string): Promise<Source> {
   const collection = await MeasuredCollection(name);
   const estimatedRows = await EstimatedRows(collection);
@@ -76,15 +76,6 @@ export async function SourceFor(name: string): Promise<Source> {
   };
 }
 
-function Failed<T>(error: Error): Measure<T> {
-  if (error instanceof MongoServerError) {
-    return Number(error.code) === MAX_TIME_EXCEEDED_CODE
-      ? { status: "timeout" }
-      : { status: "error", code: String(error.codeName ?? error.code) };
-  }
-  throw error;
-}
-
 async function Aggregated<T extends Document>(
   source: Source,
   stages: Document[],
@@ -99,8 +90,10 @@ async function Aggregated<T extends Document>(
       .toArray();
     return { status: "ok", value };
   } catch (error) {
-    if (error instanceof Error) {
-      return Failed(error);
+    if (error instanceof MongoServerError) {
+      return Number(error.code) === MAX_TIME_EXCEEDED_CODE
+        ? { status: "timeout" }
+        : { status: "error", code: String(error.codeName ?? error.code) };
     }
     throw error;
   }
@@ -125,15 +118,6 @@ export function Described<T extends Document>(
 /** What stopped a measure: `timeout`, or the code of the error. */
 export function Failure(measured: MeasureTimeout | MeasureError): string {
   return measured.status === "timeout" ? "timeout" : measured.code;
-}
-
-export function FirstRow<T, R>(
-  measured: Measure<T[]>,
-  read: (row: T | undefined) => R,
-): Measure<R> {
-  return measured.status === "ok"
-    ? { status: "ok", value: read(measured.value[0]) }
-    : measured;
 }
 
 export function Mapped<T, R>(
@@ -165,7 +149,7 @@ let queue: Promise<void> = Promise.resolve();
 
 /** Runs one catalog call at a time per instance, so profiling never fans out over the client's pool. */
 export function Serialized<T>(work: () => Promise<T>): Promise<T> {
-  const run = queue.then(work, work);
+  const run = queue.then(work);
   queue = run.then(
     () => undefined,
     () => undefined,

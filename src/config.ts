@@ -35,8 +35,8 @@ export interface Options {
   /** Additional `MongoClient` options. */
   options?: MongoClientOptions;
   /**
-   * Server-side time limit of each read and write, sent as `maxTimeMS`. Refused unless it is a
-   * positive safe integer.
+   * Server-side time limit of each external-mode read and write, sent as `maxTimeMS` (ignored by
+   * owned instances). Refused unless it is a positive safe integer.
    */
   statementTimeoutMs?: number;
   /** The catalog an external instance answers. See {@link CatalogOptions}. */
@@ -56,7 +56,6 @@ const DEFAULT_URL = "mongodb://localhost:27017";
 const DEFAULT_DATABASE = "antelopejs";
 const DEFAULT_MODE: Mode = "owned";
 const MODES: readonly Mode[] = ["owned", "external"];
-const SMALLEST_POSITIVE_INTEGER = 1;
 
 const NOT_CONFIGURED =
   "MongoDB adapter is not configured: construct() has not run yet";
@@ -95,16 +94,13 @@ function Required(
   return fallback;
 }
 
-function PositiveSafeInteger(
-  option: string,
-  supplied: number | undefined,
-): number | undefined {
-  if (supplied === undefined) {
-    return undefined;
-  }
-  if (!Number.isSafeInteger(supplied) || supplied < SMALLEST_POSITIVE_INTEGER) {
+function StatementTimeout(supplied: number | undefined): number | undefined {
+  if (
+    supplied !== undefined &&
+    (!Number.isSafeInteger(supplied) || supplied < 1)
+  ) {
     throw new Error(
-      `${option} must be a positive safe integer, received ${String(supplied)}`,
+      `statementTimeoutMs must be a positive safe integer, received ${String(supplied)}`,
     );
   }
   return supplied;
@@ -117,10 +113,7 @@ export function SetOptions(options?: Options): ResolvedOptions {
     url: Required(mode, "url", options?.url, DEFAULT_URL),
     database: Required(mode, "database", options?.database, DEFAULT_DATABASE),
     options: options?.options ?? {},
-    statementTimeoutMs: PositiveSafeInteger(
-      "statementTimeoutMs",
-      options?.statementTimeoutMs,
-    ),
+    statementTimeoutMs: StatementTimeout(options?.statementTimeoutMs),
     catalog: options?.catalog ?? {},
   };
   return resolved;
@@ -133,7 +126,6 @@ export function GetOptions(): ResolvedOptions {
   return resolved;
 }
 
-/** Whether the configured instance serves collections it does not own. */
 export function IsExternal(): boolean {
   return GetOptions().mode === "external";
 }

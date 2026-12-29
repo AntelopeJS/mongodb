@@ -18,7 +18,7 @@ export interface GroupMapperField {
 }
 
 /** How the rows of a group are partitioned, and ordered, ahead of the `$group`. */
-export interface GroupWindow {
+interface GroupWindow {
   partitionBy: Document;
   sortBy?: Document;
 }
@@ -52,10 +52,6 @@ const STAGE_NAMES = new Map([
   ["$unionWith", "a union"],
 ]);
 
-function IsNumber<Value>(value: Value): value is Value & number {
-  return typeof value === "number";
-}
-
 function Describe(operator: string): string {
   return STAGE_NAMES.get(operator) ?? `the ${operator} stage`;
 }
@@ -64,12 +60,8 @@ function Refuse(reason: string): never {
   throw new Error(`Unsupported group mapper: ${reason}`);
 }
 
-function Entries(document: Document): [string, unknown][] {
-  return Object.entries(document);
-}
-
 function Single(document: Document): [string, unknown] {
-  return Entries(document)[0] ?? Refuse("an empty stage");
+  return Object.entries<unknown>(document)[0] ?? Refuse("an empty stage");
 }
 
 function Body(stage: Document, operator: string): Document {
@@ -245,7 +237,7 @@ class GroupFieldSplit {
       Refuse("a nested group with a non-null key");
     }
     this.accumulators = Object.fromEntries(
-      Entries(group).filter(([name]) => name !== "_id"),
+      Object.entries<unknown>(group).filter(([name]) => name !== "_id"),
     );
   }
 
@@ -270,17 +262,10 @@ class GroupFieldSplit {
     if ("$addFields" in stage) {
       return {
         $addFields: Object.fromEntries(
-          Entries(Body(stage, "$addFields")).map(([name, value]) => [
-            name,
-            { $cond: [this.keep, value, null] },
-          ]),
+          Object.entries<unknown>(Body(stage, "$addFields")).map(
+            ([name, value]) => [name, { $cond: [this.keep, value, null] }],
+          ),
         ),
-      };
-    }
-    if ("$replaceRoot" in stage) {
-      const newRoot: unknown = Body(stage, "$replaceRoot").newRoot;
-      return {
-        $replaceRoot: { newRoot: { $cond: [this.keep, newRoot, "$$ROOT"] } },
       };
     }
     return stage;
@@ -291,11 +276,9 @@ class GroupFieldSplit {
       return accumulators;
     }
     return Object.fromEntries(
-      Entries(accumulators).map(([name, accumulator]) => [
+      Object.entries<Document>(accumulators).map(([name, accumulator]) => [
         name,
-        isDocument(accumulator)
-          ? this.gateAccumulator(accumulator)
-          : accumulator,
+        this.gateAccumulator(accumulator),
       ]),
     );
   }
@@ -306,16 +289,6 @@ class GroupFieldSplit {
       return { $sum: { $cond: [this.gate, 1, 0] } };
     }
     return { [operator]: { $cond: [this.gate, argument, "$$REMOVE"] } };
-  }
-
-  /** The path of an order key below the field's value, which `getField` prefixes with the field. */
-  private keyPath(path: string): string[] {
-    if (path === this.field) {
-      return [];
-    }
-    return path.startsWith(`${this.field}.`)
-      ? path.slice(this.field.length + 1).split(".")
-      : Refuse("an orderBy on a value outside its field");
   }
 
   /**
@@ -397,9 +370,9 @@ class GroupFieldSplit {
    */
   private copyOrder(order: Document, name: string) {
     const capture = Temporary("groupsort");
-    const keys = Entries(order).map(
+    const keys = Object.entries<unknown>(order).map(
       ([path, direction], at): [string[], unknown, string] => [
-        this.keyPath(path),
+        path.split(".").slice(1),
         direction,
         `k${at}`,
       ],
@@ -436,12 +409,14 @@ class GroupFieldSplit {
       pending.filter((entry) => !("$skip" in entry)).at(-1) ?? {};
     if (
       !SLICE_STAGES.has(operator) ||
-      (IsNumber(count) && (count < 0 || "$sort" in previous))
+      (Number.isFinite(count) && (Number(count) < 0 || "$sort" in previous))
     ) {
       return undefined;
     }
     const array = this.fieldRef;
-    const most = IsNumber(count) ? Math.min(count, MAX_SLICE_COUNT) : count;
+    const most = Number.isFinite(count)
+      ? Math.min(Number(count), MAX_SLICE_COUNT)
+      : count;
     return operator === "$skip"
       ? { $slice: [array, most, { $max: [{ $size: array }, 1] }] }
       : { $slice: [array, most] };
@@ -533,19 +508,8 @@ function FieldsReadByRows(splits: GroupFieldSplit[]): Set<GroupFieldSplit> {
 
 /**
  * Splits the compiled pipelines of a group mapper's fields around the `$group` they share, so each
- * field's filters, orders and slices apply to that field only. A filter marks the rows it keeps in a
- * temporary flag that gates the field's later row stages and accumulators. When one field alone
- * answers its rows in an order and that order comes before its slices, the order runs as a `$sort`
- * before the `$group`, as a top-level `orderBy` does, and the field collects only its values.
- * Otherwise an order copies the values its keys read (`SortCopy`) into each row the field collects,
- * so the rows its sibling fields read keep their order. After the `$group`, a field's remaining
- * orders, its first slice and every stage behind it run on its rows alone, in a `$lookup` over
- * `$documents` of them or as a `$slice`. A filter or a reduction after a slice, anything but a row
- * stage after a reduction, and a join or a union are refused.
- *
- * Unless a field reads another one, a field reads the rows themselves when it can (`ReadInPlace`),
- * a reduction's filters run inside its accumulator unless a later row stage needs them on the row,
- * and the fields' `$addFields` stages run together, so a field need not copy the row.
+ * field's filters, orders and slices apply to that field only. A filter or a reduction after a
+ * slice, anything but a row stage after a reduction, and a join or a union are refused.
  *
  * A reduction that the filter or map of another field reads is not part of the `$group`: a
  * `$setWindowFields` over the rows of each group writes it on every row first. That stage reorders

@@ -1,7 +1,6 @@
 import type { Document } from "mongodb";
 
 import { RECORDS_BEFORE } from "./change-images";
-import { isString } from "./utils";
 
 const CHANGE_TYPES = new Map([
   ["insert", "added"],
@@ -17,7 +16,7 @@ export function ToChangeEvent(event: Document) {
   const before: unknown = change.fullDocumentBeforeChange;
   const after: unknown = change.fullDocument;
   return {
-    changeType: isString(op) ? (CHANGE_TYPES.get(op) ?? op) : op,
+    changeType: CHANGE_TYPES.get(String(op)) ?? op,
     oldValue: recordsBefore === true ? before : undefined,
     newValue: op === "delete" ? undefined : after,
     _mongo: change,

@@ -4,6 +4,11 @@ import { Logging } from "@antelopejs/interface-core/logging";
 import { DuplicateKeyError } from "@antelopejs/interface-database";
 import type { IndexDefinition } from "@antelopejs/interface-database/schema";
 
+import {
+  DUPLICATE_INDEX_PATTERN,
+  DUPLICATE_KEY_CODE,
+  PRIMARY_KEY_INDEX,
+} from "./external-errors";
 import { FindIndex } from "./schema";
 import {
   type DecodedOperand,
@@ -13,11 +18,6 @@ import {
 } from "./utils";
 
 const SINGLE_FIELD = 1;
-const DUPLICATE_KEY_CODE = 11000;
-/** MongoDB's name for the primary key index of every collection. */
-const PRIMARY_KEY_INDEX = "_id_";
-/** Where MongoDB names the refused index in an E11000 message. */
-const DUPLICATE_INDEX_PATTERN = / index: (.+?) dup key/;
 
 const warnedIndexes = new WeakSet<IndexDefinition>();
 
@@ -29,23 +29,21 @@ export interface ResolvedIndex {
   definition?: IndexDefinition;
 }
 
-function isPrimaryKey(
-  indexId: string | undefined,
-): indexId is typeof PRIMARY_KEY | undefined {
-  return indexId === undefined || indexId === PRIMARY_KEY;
-}
-
 export function ResolveIndex(
   schemaId: string,
   tableName: string,
   indexId: string | undefined,
 ): ResolvedIndex {
-  if (isPrimaryKey(indexId)) {
-    return { schemaId, tableName, indexId, fields: [PRIMARY_KEY] };
-  }
-  const definition = FindIndex(schemaId, tableName, indexId);
-  const fields = definition?.fields ?? [indexId];
-  return { schemaId, tableName, indexId, fields, definition };
+  const id = indexId ?? PRIMARY_KEY;
+  const definition =
+    id === PRIMARY_KEY ? undefined : FindIndex(schemaId, tableName, id);
+  return {
+    schemaId,
+    tableName,
+    indexId,
+    fields: definition?.fields ?? [id],
+    definition,
+  };
 }
 
 export function SingleIndexField(index: ResolvedIndex): string {

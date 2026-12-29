@@ -7,14 +7,13 @@ import type { Document } from "mongodb";
 
 import type { KeyClass } from "../database/external-descriptor";
 import { type BsonValue, KeyValues } from "../database/external-read";
-import { isString } from "../database/utils";
+import { isString, PRIMARY_KEY } from "../database/utils";
 import { type Located, Locate, SelectColumns } from "./locate";
-import { Measured, ValueOf } from "./measures";
+import { Mapped, Measured } from "./measures";
 import { TextOf } from "./text";
 
 /** The most distinct child values a check probes the target with. */
 const CHECKED_VALUES = 1000;
-const ID_FIELD = "_id";
 
 interface ValueRow {
   _id: BsonValue;
@@ -38,10 +37,6 @@ function Candidates(
   ];
 }
 
-function TargetKey(to: Located, column: string): KeyClass | undefined {
-  return column === ID_FIELD ? to.key : undefined;
-}
-
 /** The text a value compares by. A string stays apart from the id or the number it spells. */
 function ComparedText(value: Document[keyof Document]): string | undefined {
   return isString(value) ? JSON.stringify(value) : TextOf(value);
@@ -59,14 +54,10 @@ async function FoundTexts(
       { $group: { _id: `$${column}` } },
     ],
   );
-  return measured.status === "ok"
-    ? {
-        status: "ok",
-        value: new Set(
-          measured.value.flatMap((row) => ComparedText(row._id) ?? []),
-        ),
-      }
-    : measured;
+  return Mapped(
+    measured,
+    (rows) => new Set(rows.flatMap((row) => ComparedText(row._id) ?? [])),
+  );
 }
 
 /**
@@ -89,21 +80,19 @@ export async function CheckColumnReference(
     { $sort: { rows: -1 } },
     { $limit: CHECKED_VALUES },
   ]);
-  const values = ValueOf(grouped);
-  if (grouped.status !== "ok" || !values) {
-    return grouped.status === "ok"
-      ? { status: "error", code: "empty" }
-      : grouped;
+  if (grouped.status !== "ok") {
+    return grouped;
   }
-  const key = TargetKey(to, check.to.column);
+  const values = grouped.value;
+  const key = check.to.column === PRIMARY_KEY ? to.key : undefined;
   const candidates = values.map((row) =>
     Candidates(TextOf(row._id) ?? "", row._id, key),
   );
   const found = await FoundTexts(to, check.to.column, candidates.flat());
-  const foundTexts = ValueOf(found);
-  if (found.status !== "ok" || !foundTexts) {
-    return found.status === "ok" ? { status: "error", code: "empty" } : found;
+  if (found.status !== "ok") {
+    return found;
   }
+  const foundTexts = found.value;
   const checkedRows = values.reduce((total, row) => total + row.rows, 0);
   const foundRows = values
     .filter((row, index) =>
@@ -118,7 +107,7 @@ export async function CheckColumnReference(
       containment: checkedRows > 0 ? foundRows / checkedRows : 0,
       checkedRows,
       sampled: source.sample !== null || values.length === CHECKED_VALUES,
-      targetIsKey: check.to.column === ID_FIELD && to.key !== undefined,
+      targetIsKey: key !== undefined,
     },
   };
 }

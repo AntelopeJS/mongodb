@@ -17,7 +17,6 @@ import type { DeclaredKind, KeyClass } from "../database/external-descriptor";
 import { ReadExpression } from "../database/external-read";
 import { Locate, SelectColumns } from "./locate";
 import {
-  FirstRow,
   Mapped,
   Measured,
   Sequentially,
@@ -66,7 +65,6 @@ const TRAITS: readonly ColumnTrait[] = [
   "time-axis",
   "measure",
 ];
-const CATEGORY_KINDS = new Set<DeclaredKind>(["string", "number", "boolean"]);
 
 /** A column on its way to a profile: its name, the kind it is proposed as, how a read sees it. */
 interface ProfiledColumn {
@@ -83,12 +81,6 @@ interface CountRow {
 interface RangeRow {
   min: number | Date | null;
   max: number | Date | null;
-}
-
-interface LengthRow {
-  min: number;
-  avg: number;
-  max: number;
 }
 
 /** A named category, or with a `null` id the rows of every value folded into `other`. */
@@ -128,7 +120,7 @@ function Profiled(
 }
 
 function Count(measured: Measure<CountRow[]>): Measure<number> {
-  return FirstRow(measured, (row) => row?.n ?? 0);
+  return Mapped(measured, (rows) => rows[0]?.n ?? 0);
 }
 
 async function Nulls(
@@ -213,7 +205,7 @@ async function Length(
   source: Source,
   column: ProfiledColumn,
 ): Promise<Measure<LengthStats>> {
-  const measured = await Measured<LengthRow>(source, [
+  const measured = await Measured<LengthStats>(source, [
     column.value,
     { $match: { v: { $type: "string" } } },
     { $project: { length: { $strLenCP: "$v" } } },
@@ -400,7 +392,8 @@ async function ProfileColumn(
   const isCategorical =
     (ValueOf(profile.distinct) ?? Infinity) <= CATEGORY_LIMIT;
   if (
-    CATEGORY_KINDS.has(column.kind) &&
+    column.kind !== "date" &&
+    column.kind !== "object" &&
     !column.isIdentifier &&
     isCategorical
   ) {
