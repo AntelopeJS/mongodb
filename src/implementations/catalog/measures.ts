@@ -23,16 +23,6 @@ const SAMPLE_THRESHOLD_ROWS = 1_000_000;
 /** How many documents a sample of a large collection holds: `$sample` uses its random cursor below 5%. */
 const SAMPLE_SIZE = 50_000;
 
-let measureTimeoutMs = DEFAULT_MEASURE_TIMEOUT_MS;
-
-/**
- * Overrides the per-measure time limit, for the suite that proves a slow measure answers
- * `timeout`; no configuration reaches it.
- */
-export function SetMeasureTimeoutForTests(ms?: number): void {
-  measureTimeoutMs = ms ?? DEFAULT_MEASURE_TIMEOUT_MS;
-}
-
 /** The documents a measure reads: the whole collection, or a `$sample` of a large one. */
 export interface Source {
   collection: Collection;
@@ -76,15 +66,15 @@ export async function SourceFor(name: string): Promise<Source> {
   };
 }
 
-async function Aggregated<T extends Document>(
+/** One profile measure over a source, bounded in time, never spilling to disk. */
+export async function Measured<T extends Document>(
   source: Source,
   stages: Document[],
-  maxTimeMS: number,
 ): Promise<Measure<T[]>> {
   try {
     const value = await source.collection
       .aggregate<T>([...source.stages, ...stages], {
-        maxTimeMS,
+        maxTimeMS: DEFAULT_MEASURE_TIMEOUT_MS,
         allowDiskUse: false,
       })
       .toArray();
@@ -97,22 +87,6 @@ async function Aggregated<T extends Document>(
     }
     throw error;
   }
-}
-
-/** One profile measure over a source, bounded in time, never spilling to disk. */
-export function Measured<T extends Document>(
-  source: Source,
-  stages: Document[],
-): Promise<Measure<T[]>> {
-  return Aggregated<T>(source, stages, measureTimeoutMs);
-}
-
-/** One read of a description, bounded by the default time limit whatever a test sets. */
-export function Described<T extends Document>(
-  source: Source,
-  stages: Document[],
-): Promise<Measure<T[]>> {
-  return Aggregated<T>(source, stages, DEFAULT_MEASURE_TIMEOUT_MS);
 }
 
 /** What stopped a measure: `timeout`, or the code of the error. */

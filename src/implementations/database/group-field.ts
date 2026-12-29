@@ -60,13 +60,9 @@ function Refuse(reason: string): never {
   throw new Error(`Unsupported group mapper: ${reason}`);
 }
 
-function Single(document: Document): [string, unknown] {
-  return Object.entries<unknown>(document)[0] ?? Refuse("an empty stage");
-}
-
 function Body(stage: Document, operator: string): Document {
   const body: unknown = ownEntry(stage, operator);
-  return isDocument(body) ? body : Refuse(`a ${operator} without a document`);
+  return isDocument(body) ? body : {};
 }
 
 /**
@@ -184,7 +180,7 @@ class GroupFieldSplit {
   }
 
   public add(stage: Document) {
-    const [operator] = Single(stage);
+    const [operator] = Object.keys(stage);
     if (this.accumulators) {
       if (!ROW_STAGES.has(operator)) {
         Refuse(`${Describe(operator)} after a reduction`);
@@ -284,7 +280,7 @@ class GroupFieldSplit {
   }
 
   private gateAccumulator(accumulator: Document): Document {
-    const [operator, argument] = Single(accumulator);
+    const [operator, argument] = Object.entries<unknown>(accumulator)[0];
     if (operator === "$count") {
       return { $sum: { $cond: [this.gate, 1, 0] } };
     }
@@ -404,7 +400,7 @@ class GroupFieldSplit {
    * wrong rows for a `$limit` over `$documents`.
    */
   private sliceOf(stage: Document, pending: Document[]): Document | undefined {
-    const [operator, count] = Single(stage);
+    const [operator, count] = Object.entries<unknown>(stage)[0];
     const previous =
       pending.filter((entry) => !("$skip" in entry)).at(-1) ?? {};
     if (
@@ -430,7 +426,7 @@ class GroupFieldSplit {
   private overRows(stages: Document[]): Document {
     const others = { $unsetField: { field: this.field, input: "$$ROOT" } };
     const besideOthers = stages.some((stage) =>
-      ROW_STAGES.has(Single(stage)[0]),
+      ROW_STAGES.has(Object.keys(stage)[0]),
     )
       ? [{ $replaceWith: { $mergeObjects: ["$$others", "$$ROOT"] } }]
       : [];

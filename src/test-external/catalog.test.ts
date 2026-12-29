@@ -8,9 +8,8 @@ import {
   SampleRows,
 } from "@antelopejs/interface-database-catalog";
 import { GetOptions, type Options, SetOptions } from "../config";
-import { SetMeasureTimeoutForTests } from "../implementations/catalog/measures";
 import { StartedCommands } from "../test/command-events";
-import { CLIENT_DATABASE, WRITER_USER } from "./fixture";
+import { AdminClient, CLIENT_DATABASE, WRITER_USER } from "./fixture";
 
 const KEYED = [
   "customers",
@@ -190,22 +189,33 @@ describe("the profiles and samples of an external MongoDB catalog", () => {
     expect(email?.categories).to.equal(undefined);
   });
 
-  it("answers timeout for a measure that runs out of time, and answers again once it has time", async () => {
-    SetMeasureTimeoutForTests(1);
-    try {
-      const slow = await Profile({
-        relation: Relation("events"),
-        columns: ["kind"],
+  it("answers timeout for a measure whose server command times out, and answers again once it finishes", async () => {
+    const admin = await AdminClient();
+    const setFailPoint = (mode: string | { skip: number }) =>
+      admin.db("admin").command({
+        configureFailPoint: "failCommand",
+        mode,
+        data: { failCommands: ["aggregate"], errorCode: 50 },
       });
-      expect(slow.columns[0].distinct).to.deep.equal({ status: "timeout" });
+    try {
+      await setFailPoint({ skip: 4 });
+      const timedOut = await Profile({
+        relation: Relation("tallies"),
+        columns: ["label"],
+      });
+      expect(timedOut.columns[0].distinct).to.deep.equal({ status: "timeout" });
     } finally {
-      SetMeasureTimeoutForTests();
+      await setFailPoint("off");
+      await admin.close();
     }
-    const again = await Profile({
+    const recovered = await Profile({
       relation: Relation("tallies"),
       columns: ["label"],
     });
-    expect(again.columns[0].distinct).to.deep.equal({ status: "ok", value: 4 });
+    expect(recovered.columns[0].distinct).to.deep.equal({
+      status: "ok",
+      value: 4,
+    });
   });
 
   it("finds invoices.orderRef in orders._id through the ObjectId its hex addresses", async () => {

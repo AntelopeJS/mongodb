@@ -130,39 +130,28 @@ export interface Relay {
  * Forwards each connection to the server on `targetPort` until `stall` answers `true`, as a server
  * does that hangs mid-conversation or ignores the client leaving.
  */
-function Relaying(targetPort: number, stall: Stall): Served {
-  return Serving({ allowHalfOpen: true }, (client, track) => {
-    const upstream = net.connect(targetPort, "127.0.0.1");
-    let stalled = false;
-    const forward = (chunk: Buffer, fromClient: boolean) => {
-      stalled = stalled || stall(chunk, fromClient);
-      if (!stalled) {
-        (fromClient ? upstream : client).write(chunk);
-      }
-    };
-    track(client);
-    track(upstream);
-    client.on("data", (chunk) => forward(Buffer.from(chunk), true));
-    upstream.on("data", (chunk) => forward(Buffer.from(chunk), false));
-  });
-}
-
 export async function StartRelay(
   targetPort: number,
   stall: Stall = () => false,
 ): Promise<Relay> {
-  const { server, close } = Relaying(targetPort, stall);
+  const { server, close } = Serving(
+    { allowHalfOpen: true },
+    (client, track) => {
+      const upstream = net.connect(targetPort, "127.0.0.1");
+      let stalled = false;
+      const forward = (chunk: Buffer, fromClient: boolean) => {
+        stalled = stalled || stall(chunk, fromClient);
+        if (!stalled) {
+          (fromClient ? upstream : client).write(chunk);
+        }
+      };
+      track(client);
+      track(upstream);
+      client.on("data", (chunk) => forward(Buffer.from(chunk), true));
+      upstream.on("data", (chunk) => forward(Buffer.from(chunk), false));
+    },
+  );
   return { port: await Listening(server), close };
-}
-
-/** A socket file that relays each connection to the server on `targetPort`; returns how to close it. */
-export async function StartSocketRelay(
-  targetPort: number,
-  socketPath: string,
-): Promise<() => Promise<void>> {
-  const { server, close } = Relaying(targetPort, () => false);
-  await ListeningAt(server, socketPath);
-  return close;
 }
 
 /** The client sockets this process opens to one port, whichever library opens them. */

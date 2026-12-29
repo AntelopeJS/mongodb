@@ -64,10 +64,11 @@ interface EndDocument {
   value: IdValue;
 }
 
-interface SampleGroup {
+export interface SampleGroup {
   _id: { field: string; type: string };
   count: number;
-  example: IdValue;
+  position: number;
+  example: IdValue | null;
 }
 
 const SAMPLE_SIZE = 1000;
@@ -78,13 +79,14 @@ const DESCENDING = -1;
 /** The index on `_id` by its key: the one of a clustered collection may have any name. */
 const ID_INDEX = { _id: ASCENDING };
 
-const SAMPLE_TYPES: Document[] = [
+export const SAMPLE_TYPES: Document[] = [
   { $project: { pairs: { $objectToArray: "$$ROOT" } } },
-  { $unwind: "$pairs" },
+  { $unwind: { path: "$pairs", includeArrayIndex: "position" } },
   {
     $group: {
       _id: { field: "$pairs.k", type: { $type: "$pairs.v" } },
       count: { $sum: 1 },
+      position: { $min: "$position" },
       example: { $first: "$pairs.v" },
     },
   },
@@ -96,7 +98,7 @@ export function TimeLimit(): Document {
   return maxTimeMS === undefined ? {} : { maxTimeMS };
 }
 
-function SubtypeOf(value: IdValue): number | undefined {
+function SubtypeOf(value: IdValue | null): number | undefined {
   return value instanceof Binary ? value.sub_type : undefined;
 }
 
@@ -148,7 +150,7 @@ export async function ReadEnds(
   return first && last ? [first, last] : undefined;
 }
 
-function NativeType(group: SampleGroup): string {
+export function NativeType(group: SampleGroup): string {
   const isUuid =
     group._id.type === "binData" && SubtypeOf(group.example) === UUID_SUBTYPE;
   return isUuid ? "uuid" : group._id.type;

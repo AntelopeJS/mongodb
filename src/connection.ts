@@ -36,19 +36,12 @@ const COLLECTION_OPTIONS = {
 } as const;
 
 let configuredDatabase: string | undefined;
+let connectedDatabase: Db | undefined;
 let atomicDatabase: Db | undefined;
 let connectedClient: MongoClient | undefined;
 let registeredInternal:
   | typeof import("@antelopejs/interface-mongodb").internal
   | undefined;
-let resolveDatabase: (db: Db) => void = () => undefined;
-let databasePromise = PendingDatabase();
-
-function PendingDatabase(): Promise<Db> {
-  return new Promise((resolve) => {
-    resolveDatabase = resolve;
-  });
-}
 
 export async function Connect(
   url: string,
@@ -60,7 +53,7 @@ export async function Connect(
   const mongoClient = await MongoClient.connect(url, clientOptions);
   connectedClient = mongoClient;
   configuredDatabase = database;
-  resolveDatabase(mongoClient.db(database));
+  connectedDatabase = mongoClient.db(database);
   if (IsExternal()) {
     return;
   }
@@ -79,10 +72,8 @@ export async function Disconnect() {
   await atomicDatabase?.client.close();
   atomicDatabase = undefined;
   await connectedClient?.close();
-  if (connectedClient) {
-    databasePromise = PendingDatabase();
-  }
   connectedClient = undefined;
+  connectedDatabase = undefined;
   if (registeredInternal?.connected) {
     registeredInternal.connected = false;
     void registeredInternal.UnsetClient();
@@ -113,8 +104,12 @@ export function GetAtomicCollection(collection: string): Collection {
 
 /** The database this instance serves, once connected. */
 export async function GetDatabase(): Promise<Db> {
-  GetConfiguredDatabaseName();
-  return databasePromise;
+  if (!connectedDatabase) {
+    throw new Error(
+      "MongoDB adapter is not connected: call construct({ url, database }) first",
+    );
+  }
+  return connectedDatabase;
 }
 
 interface IndexDefinition {
@@ -461,23 +456,10 @@ export async function InitializeSchema(
 
 export async function EnsureBookkeepingCollection() {
   const db = await GetDatabase();
-  const existing = new Set(
-    (await db.listCollections().toArray()).map((c) => c.name),
-  );
-  if (!existing.has(BOOKKEEPING_COLLECTION)) {
-    try {
-      await db.createCollection(BOOKKEEPING_COLLECTION);
-    } catch (err) {
-      if (!isServerError(err, NAMESPACE_EXISTS_CODE)) throw err;
-    }
-  }
-  const collection = db.collection(BOOKKEEPING_COLLECTION);
-  const indexes = await collection.indexes();
-  const hasIndex = indexes.some((idx) => idx.name === BOOKKEEPING_INDEX);
-  if (!hasIndex) {
-    await collection.createIndex(
+  await db
+    .collection(BOOKKEEPING_COLLECTION)
+    .createIndex(
       { schemaId: 1, instanceId: 1 },
       { name: BOOKKEEPING_INDEX, unique: true },
     );
-  }
 }

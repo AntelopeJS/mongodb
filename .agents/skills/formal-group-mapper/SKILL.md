@@ -78,6 +78,7 @@ The check runs the translation on a real mongod, so the server answers are real;
 | stages of a field | `stage_filter`, `stage_orderBy`, `stage_nth`, `stage_count`, `stage_sum`, `stage_avg`, `stage_min`, `stage_distinct` (implementations/database/pipeline-core.ts), `stage_map` (implementations/database/pipeline.ts) and their selection overrides (implementations/database/selection.ts) |
 | query | `RunQuery` (implementations/database/query.ts) over a real mongod |
 | mapper | `DecodeFunction` (implementations/database/expression.ts) |
+| shared harness | `runCheck` (.agents/formal/run-check.mjs), `report.ts` (.agents/formal/report.ts), `mongod-cases.ts` (.agents/formal/mongod-cases.ts) |
 
 The sync commit is `51db683` on AntelopeJS/mongodb `main`.
 

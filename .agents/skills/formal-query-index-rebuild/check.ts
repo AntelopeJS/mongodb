@@ -9,6 +9,7 @@ import { RunQuery } from "../../../src/implementations/database/query";
 import { Schemas } from "../../../src/implementations/database/schema";
 import type { QueryStage } from "../../../src/implementations/database/utils";
 import { SchemaInitialized } from "../../../src/schema-initialization";
+import { EXIT, positiveInteger, reportRules, runMain } from "../../formal/report";
 import { exploreOrders, type Schedule } from "./explore";
 import { actor, FakeDatabase } from "./fake-mongo";
 import {
@@ -33,7 +34,6 @@ import {
   type ShardMessage,
 } from "./shards";
 
-const EXIT = { ok: 0, changed: 1, tool: 2 };
 const BOUNDS = {
   ci: { scenarios: 1000, orders: 5000 },
   full: { scenarios: 3000, orders: 20000 },
@@ -58,9 +58,6 @@ interface Options {
   /** The 1-based shard a worker thread explores; only `runShards` passes it. */
   shard: number | undefined;
 }
-
-/** Set once the rules are judged, so a crash, or an exit with work left pending, before that exits as "could not run". */
-let judged = false;
 
 async function barrierState(schemaId: string): Promise<string> {
   return Promise.race([
@@ -309,17 +306,6 @@ async function exploreAsWorker(options: Options, shard: Shard): Promise<void> {
   parentPort?.close();
 }
 
-function positiveInteger(flag: string, given: string | undefined, fallback: number): number {
-  if (given === undefined) {
-    return fallback;
-  }
-  const value = Number(given);
-  if (!/^\d+$/.test(given) || !Number.isSafeInteger(value) || value < 1) {
-    throw new Error(`${flag} takes a positive integer, got ${given}`);
-  }
-  return value;
-}
-
 function parseOptions(): Options {
   const { values } = parseArgs({
     options: {
@@ -353,51 +339,17 @@ async function main(): Promise<number> {
     throw new Error("--shard is for the worker threads that --jobs starts");
   }
   const { counterexamples, scenarios, orders, cut } = await explore(options);
-  const complete = scenarios === options.scenarios;
-  const holding: string[] = [];
-  const unjudged: string[] = [];
-  let changed = false;
-  for (const rule of Object.keys(RULES)) {
-    const counterexample = counterexamples.get(rule);
-    const isFinding = FINDINGS.has(rule);
-    if (counterexample === undefined && !complete) {
-      unjudged.push(rule);
-    } else if (counterexample === undefined) {
-      changed ||= isFinding;
-      if (isFinding) {
-        console.log(`HOLDS ${rule}`);
-      } else {
-        holding.push(rule);
-      }
-    } else {
-      changed ||= !isFinding;
-      console.log(`${isFinding ? "finding" : "BROKEN"} ${rule}\n${counterexample}`);
-    }
-  }
-  const bounds = `${scenarios} of ${options.scenarios} scenarios, seed ${options.seed}: ${orders} orders, ${cut} scenarios cut at ${options.orders} orders`;
-  if (holding.length > 0) {
-    console.log(`holds ${holding.join(", ")} (${bounds})`);
-  }
-  if (unjudged.length > 0) {
-    console.log(`not judged ${unjudged.join(", ")} (stopped at the first broken rule, ${bounds})`);
-  }
-  judged = true;
-  return changed ? EXIT.changed : EXIT.ok;
+  return reportRules({
+    rules: Object.keys(RULES),
+    findings: FINDINGS,
+    counterexamples,
+    complete: scenarios === options.scenarios,
+    bounds: `${scenarios} of ${options.scenarios} scenarios, seed ${options.seed}: ${orders} orders, ${cut} scenarios cut at ${options.orders} orders`,
+  });
 }
 
 if (isMainThread) {
-  process.on("exit", () => {
-    if (!judged) {
-      process.exitCode = EXIT.tool;
-    }
-  });
-  main().then(
-    (code) => process.exit(code),
-    (error: unknown) => {
-      console.error(error);
-      process.exit(EXIT.tool);
-    },
-  );
+  runMain(main);
 } else {
   const options = parseOptions();
   const index = (options.shard ?? 1) - 1;

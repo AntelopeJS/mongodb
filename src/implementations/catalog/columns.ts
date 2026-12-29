@@ -3,7 +3,6 @@ import type {
   DeclaredReading,
   Measure,
 } from "@antelopejs/interface-database-catalog";
-import { Binary, type Document } from "mongodb";
 
 import {
   type DeclaredKind,
@@ -15,12 +14,14 @@ import {
   UNADDRESSABLE_NAME,
 } from "../database/external-descriptor";
 import {
-  UUID_SUBTYPE,
+  NativeType,
+  SAMPLE_TYPES,
+  type SampleGroup,
   type ValidatorProperty,
   type ValidatorSchema,
 } from "../database/external-probe";
 import { ownEntry, PRIMARY_KEY } from "../database/utils";
-import { Described, Failure, type Source, ValueOf } from "./measures";
+import { Failure, Measured, type Source, ValueOf } from "./measures";
 
 /** How many sampled values of one native type one field holds. */
 interface FieldType {
@@ -33,13 +34,6 @@ interface FieldStats {
   name: string;
   position: number;
   types: FieldType[];
-}
-
-interface FieldGroup {
-  _id: { field: string; type: string };
-  count: number;
-  position: number;
-  example: Binary | Document | string | number | null;
 }
 
 interface CountRow {
@@ -74,27 +68,6 @@ const VALIDATOR_TYPES = new Map<string, string>([
   ["binData", "uuid"],
 ]);
 
-const FIELD_TYPES: Document[] = [
-  { $project: { pairs: { $objectToArray: "$$ROOT" } } },
-  { $unwind: { path: "$pairs", includeArrayIndex: "position" } },
-  {
-    $group: {
-      _id: { field: "$pairs.k", type: { $type: "$pairs.v" } },
-      count: { $sum: 1 },
-      position: { $min: "$position" },
-      example: { $first: "$pairs.v" },
-    },
-  },
-];
-
-function NativeType(group: FieldGroup): string {
-  const isUuid =
-    group._id.type === "binData" &&
-    group.example instanceof Binary &&
-    group.example.sub_type === UUID_SUBTYPE;
-  return isUuid ? "uuid" : group._id.type;
-}
-
 interface SampledStats {
   rows: number;
   fields: FieldStats[];
@@ -126,11 +99,11 @@ async function SampledFields(
 }
 
 async function FieldsOf(source: Source): Promise<Measure<SampledStats>> {
-  const counted = await Described<CountRow>(source, [{ $count: "rows" }]);
+  const counted = await Measured<CountRow>(source, [{ $count: "rows" }]);
   if (counted.status !== "ok") {
     return counted;
   }
-  const measured = await Described<FieldGroup>(source, FIELD_TYPES);
+  const measured = await Measured<SampleGroup>(source, SAMPLE_TYPES);
   if (measured.status !== "ok") {
     return measured;
   }
@@ -165,7 +138,7 @@ async function ElementTypes(
   source: Source,
   field: string,
 ): Promise<Measure<FieldType[]>> {
-  return Described<FieldType>(source, [
+  return Measured<FieldType>(source, [
     { $project: { element: `$${field}` } },
     { $unwind: "$element" },
     { $group: { _id: { $type: "$element" }, count: { $sum: 1 } } },

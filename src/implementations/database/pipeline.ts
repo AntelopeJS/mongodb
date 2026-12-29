@@ -303,13 +303,18 @@ export class AggregationPipeline extends PipelineCore {
     return this;
   }
 
+  private async readRight(
+    source: { build(): QueryStage[] },
+    name: string,
+  ): Promise<AggregationPipeline> {
+    const rightStream = await this.readTable(source.build(), this.context);
+    assert(rightStream, `${name} must read a table`);
+    return rightStream;
+  }
+
   protected async stage_union(stage: QueryStage<"union">) {
     assert(!this.isChangeStream, "Union not supported in change streams");
-    const rightStream = await this.readTable(
-      stage.args[0].build(),
-      this.context,
-    );
-    assert(rightStream, "Union must read a table");
+    const rightStream = await this.readRight(stage.args[0], "Union");
 
     if (this.wrappedObject !== rightStream.wrappedObject) {
       if (!this.wrappedObject) {
@@ -333,12 +338,8 @@ export class AggregationPipeline extends PipelineCore {
   protected async stage_join(stage: QueryStage<"join">) {
     assert(!this.isChangeStream, "Join not supported in change streams");
     const { innerOnly } = stage.options;
-    const rightStream = await this.readTable(
-      stage.args[0].build(),
-      this.context,
-    );
-    const [, predicate, mapper] = stage.args;
-    assert(rightStream, "Join must read a table");
+    const [source, predicate, mapper] = stage.args;
+    const rightStream = await this.readRight(source, "Join");
     this.context.subquery = rightStream.readSubquery;
     const root = this.getRoot();
     const tmp = Temporary("join");
@@ -394,11 +395,7 @@ export class AggregationPipeline extends PipelineCore {
 
   protected async stage_lookup(stage: QueryStage<"lookup">) {
     assert(!this.isChangeStream, "Lookup not supported in change streams");
-    const rightStream = await this.readTable(
-      stage.args[0].build(),
-      this.context,
-    );
-    assert(rightStream, "Lookup must read a table");
+    const rightStream = await this.readRight(stage.args[0], "Lookup");
 
     const { otherKey } = stage.options;
     const localField = this.getField(stage.options.localKey);

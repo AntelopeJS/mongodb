@@ -1,5 +1,9 @@
+import assert from "node:assert/strict";
 import { expect } from "chai";
+import { Query } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
+
+import { RunQuery } from "../implementations/database/query";
 
 interface Author {
   _id: string;
@@ -98,5 +102,40 @@ describe("a join over the rows its right stream answers", () => {
       },
       { author: "cid", book: null },
     ]);
+  });
+
+  it("refuses union, join and lookup whose right stream reads no table", async () => {
+    const noTable = new Query<unknown[]>({ stage: "constant", args: [[]] });
+    const left = authors().build();
+    await assert.rejects(
+      RunQuery([...left, { stage: "union", args: [noTable] }]),
+      { message: "Union must read a table" },
+    );
+    await assert.rejects(
+      RunQuery([
+        ...left,
+        {
+          stage: "join",
+          options: { innerOnly: false },
+          args: [
+            noTable,
+            { stage: "func", args: [[], true] },
+            { stage: "func", args: [[], null] },
+          ],
+        },
+      ]),
+      { message: "Join must read a table" },
+    );
+    await assert.rejects(
+      RunQuery([
+        ...left,
+        {
+          stage: "lookup",
+          options: { localKey: "_id", otherKey: "_id" },
+          args: [noTable],
+        },
+      ]),
+      { message: "Lookup must read a table" },
+    );
   });
 });

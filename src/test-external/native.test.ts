@@ -182,6 +182,28 @@ describe("comparisons an external collection's indexes serve", () => {
     expect(rows).to.deep.equal(Array(PAGE).fill({ supplier: "none" }));
     expect(await LastDocumentsRead("customers")).to.equal(PAGE);
   });
+
+  it("uses an index for a single-key get and a compound equality under a sort", async () => {
+    const found = await erp
+      .instance()
+      .table("customers")
+      .get(customer.toHexString())
+      .run();
+    expect(found?._id).to.equal(customer.toHexString());
+    const byId = await LastReadOver("customers");
+    expect(byId.docsExamined).to.be.at.most(1);
+
+    const paid = await Orders()
+      .filter((row) => row.key("status").eq("paid"))
+      .orderBy("orderedAt", "desc")
+      .slice(0, 5)
+      .run();
+    expect(paid).to.have.length(5);
+    expect(paid.every((row) => row.status === "paid")).to.equal(true);
+    expect(await LastPlanOver("orders", "$match", "status")).to.contain(
+      "IXSCAN { status: 1, orderedAt: -1 }",
+    );
+  });
 });
 
 describe("reductions on an external collection's number fields", () => {

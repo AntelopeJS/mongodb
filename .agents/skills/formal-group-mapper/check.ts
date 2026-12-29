@@ -1,13 +1,13 @@
 import { parseArgs } from "node:util";
-import { MongoMemoryServer } from "mongodb-memory-server-core";
 import type { Datum, Stream, ValueProxy } from "@antelopejs/interface-database";
 import { Schema, type SchemaDefinition } from "@antelopejs/interface-database/schema";
 
-import { SetOptions } from "../../../src/config";
-import { Connect, Disconnect, GetDatabase } from "../../../src/connection";
+import { GetDatabase } from "../../../src/connection";
 import { RunQuery } from "../../../src/implementations/database/query";
 import { Schemas } from "../../../src/implementations/database/schema";
 import { AllowSchemaInitializations, DrainSchemaInitializations } from "../../../src/schema-initialization";
+import { runMongodCases } from "../../formal/mongod-cases";
+import { positiveInteger, runMain } from "../../formal/report";
 import {
   type Answer,
   emptiesGroup,
@@ -22,16 +22,12 @@ import {
 } from "./reference";
 import { type Drawn, draw } from "./values";
 
-const EXIT = { ok: 0, changed: 1, tool: 2 };
 const BOUNDS = { ci: 200, full: 2000 };
 const DEFAULT_SEED = 3422;
 const TOLERANCE = 1e-9;
-const MONGODB_VERSION = "8.0.8";
-const DATABASE = "formal";
 const SCHEMA = "formal";
 const INSTANCE = "tenant";
 const TABLE = "rows";
-const SHOWN = 4;
 
 /** The document the case stores, which the query reads. */
 interface StoredRow extends Row {
@@ -51,14 +47,6 @@ const RULES = ["AnswersReference", "NeverFailsPipeline"] as const;
 
 /** Rules the code breaks today; SKILL.md records each one. */
 const FINDINGS: ReadonlySet<string> = new Set<(typeof RULES)[number]>([]);
-
-const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-
-/** The mongod this run started, so a signal can stop it. */
-let running: MongoMemoryServer | undefined;
-
-/** Set once the rules are judged, so a crash before that exits as "could not run". */
-let judged = false;
 
 const DEFINITION: SchemaDefinition = { [TABLE]: { fields: {}, indexes: {} } };
 
@@ -237,27 +225,6 @@ function requireCoverage(all: Drawn[]): void {
   }
 }
 
-function positiveInteger(flag: string, given: string | undefined, fallback: number): number {
-  if (given === undefined) {
-    return fallback;
-  }
-  const value = Number(given);
-  if (!/^\d+$/.test(given) || !Number.isSafeInteger(value) || value < 1) {
-    throw new Error(`${flag} takes a positive integer, got ${given}`);
-  }
-  return value;
-}
-
-/**
- * Checks that `group(key, mapper)` answers what the interface-database
- * contract says when a field of the mapper filters, orders or picks rows
- * before it reduces them, and never fails the pipeline (see SKILL.md).
- * Builds each query with the real `Stream` of interface-database, runs it
- * through the real `RunQuery` of `src/` against a mongod, and compares the
- * answer with `reference.ts`. fast-check draws the tables and the mappers
- * with a fixed seed. Exits 0 when every rule matches the record in SKILL.md,
- * 1 when a rule changed, and 2 when the check could not run.
- */
 async function main(): Promise<number> {
   const { values } = parseArgs({
     options: {
@@ -270,63 +237,19 @@ async function main(): Promise<number> {
   const seed = positiveInteger("--seed", values.seed, DEFAULT_SEED);
   const all = draw(count, seed);
   requireCoverage(all);
-  const server = await MongoMemoryServer.create({ binary: { version: MONGODB_VERSION } });
-  running = server;
-  const problems = new Map<string, string[]>();
-  try {
-    SetOptions({ url: server.getUri(), database: DATABASE });
-    await Connect(server.getUri(), DATABASE);
-    AllowSchemaInitializations();
-    Schemas.register(SCHEMA, DEFINITION);
-    for (const each of all) {
-      const found = judge(each, await run(each));
-      if (found) {
-        problems.set(found[0], [...(problems.get(found[0]) ?? []), found[1]]);
-      }
-    }
-  } finally {
-    await DrainSchemaInitializations();
-    await Disconnect();
-    await server.stop();
-  }
-  let changed = false;
-  const holding: string[] = [];
-  for (const rule of RULES) {
-    const found = problems.get(rule) ?? [];
-    const isFinding = FINDINGS.has(rule);
-    if (found.length > 0) {
-      changed ||= !isFinding;
-      const shown = found.slice(0, SHOWN).map((line) => `  => ${line}`);
-      const more = found.length > SHOWN ? [`  ... and ${found.length - SHOWN} more`] : [];
-      console.log(`${isFinding ? "finding" : "BROKEN"} ${rule}: ${found.length} of ${all.length} cases\n${[...shown, ...more].join("\n")}`);
-    } else if (isFinding) {
-      changed = true;
-      console.log(`HOLDS ${rule}`);
-    } else {
-      holding.push(rule);
-    }
-  }
-  if (holding.length > 0) {
-    console.log(`holds ${holding.join(", ")} (${all.length} cases, seed ${seed})`);
-  }
-  judged = true;
-  return changed ? EXIT.changed : EXIT.ok;
-}
-
-for (const signal of SIGNALS) {
-  process.on(signal, () => {
-    void (running?.stop() ?? Promise.resolve()).finally(() => process.exit(EXIT.tool));
+  return runMongodCases({
+    rules: RULES,
+    findings: FINDINGS,
+    cases: all,
+    summary: `${all.length} cases, seed ${seed}`,
+    setup: () => {
+      AllowSchemaInitializations();
+      Schemas.register(SCHEMA, DEFINITION);
+    },
+    teardown: () => DrainSchemaInitializations(),
+    run,
+    judge,
   });
 }
-process.on("exit", () => {
-  if (!judged) {
-    process.exitCode = EXIT.tool;
-  }
-});
-main().then(
-  (code) => process.exit(code),
-  (error: unknown) => {
-    console.error(error);
-    process.exit(EXIT.tool);
-  },
-);
+
+runMain(main);

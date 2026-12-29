@@ -84,6 +84,7 @@ Replay a counterexample on `dist/`, built by `pnpm run build`, against a real mo
 | resume | `UpsertAll` (implementations/database/conflict-upsert.ts), `PrimaryKeyDuplicateAt` (implementations/database/indexes.ts) |
 | driver | `Connect` and `GetCollection` (connection.ts) over `fake-collection.ts` |
 | order of the steps | `exploreOrders` (.agents/skills/formal-query-index-rebuild/explore.ts) |
+| shared harness | `runCheck` (.agents/formal/run-check.mjs), `report.ts` (.agents/formal/report.ts), `fake-server.ts` (.agents/formal/fake-server.ts), `explore-scenarios.ts` (.agents/formal/explore-scenarios.ts) |
 
 The sync commit is `51db683` on AntelopeJS/mongodb `main`.
 

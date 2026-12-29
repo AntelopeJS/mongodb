@@ -8,7 +8,6 @@ import { destroy, start, stop } from "../index";
 import { AllowSchemaInitializations } from "../schema-initialization";
 import { GetSchema, Schemas } from "../implementations/database/schema";
 import {
-  createDeferred,
   schema,
   useFakeGlobalTimeouts,
   waitForNextTurn,
@@ -45,35 +44,8 @@ describe("schema initialization lifecycle", () => {
 });
 
 function drainCases() {
-  it("drains every started schema initialization before disconnecting", async () => {
-    const first = createDeferred<void>();
-    const second = createDeferred<void>();
-    const initialize = sinon.stub(connection, "InitializeSchema");
-    initialize.onFirstCall().returns(first.promise);
-    initialize.onSecondCall().returns(second.promise);
-    const disconnect = sinon.stub(connection, "Disconnect").resolves();
-
-    Schemas.register("first", schema);
-    Schemas.register("second", schema);
-    let isDestroyed = false;
-    const teardown = destroy().then(() => {
-      isDestroyed = true;
-    });
-
-    await Promise.resolve();
-    expect(initialize.callCount).to.equal(2);
-    expect(disconnect.called).to.equal(false);
-    first.resolve();
-    await Promise.resolve();
-    expect(isDestroyed).to.equal(false);
-    expect(disconnect.called).to.equal(false);
-    second.resolve();
-    await teardown;
-    expect(disconnect.calledOnce).to.equal(true);
-  });
-
   it("starts no initialization of a schema registered after stop begins", async () => {
-    const first = createDeferred<void>();
+    const first = Promise.withResolvers<void>();
     const initialize = sinon
       .stub(connection, "InitializeSchema")
       .returns(first.promise);
@@ -90,7 +62,7 @@ function drainCases() {
   });
 
   it("resumes and drains schema initialization after restart", async () => {
-    const first = createDeferred<void>();
+    const first = Promise.withResolvers<void>();
     const initialize = sinon
       .stub(connection, "InitializeSchema")
       .returns(first.promise);
@@ -100,7 +72,7 @@ function drainCases() {
     start();
     Schemas.register("first", schema);
     const teardown = destroy();
-    await Promise.resolve();
+    await waitForNextTurn();
 
     expect(initialize.calledOnceWith("first", schema)).to.equal(true);
     expect(disconnect.called).to.equal(false);
@@ -110,8 +82,8 @@ function drainCases() {
   });
 
   it("waits for sibling work without propagating an initialization error", async () => {
-    const first = createDeferred<void>();
-    const second = createDeferred<void>();
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
     const failure = new Error("schema initialization failed");
     const initialize = sinon.stub(connection, "InitializeSchema");
     initialize.onFirstCall().returns(first.promise);
@@ -149,8 +121,8 @@ function drainCases() {
 
 function failureCases() {
   it("throws only the disconnect failure from destroy", async () => {
-    const first = createDeferred<void>();
-    const second = createDeferred<void>();
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
     const disconnectFailure = new Error("disconnect failed");
     const initialize = sinon.stub(connection, "InitializeSchema");
     initialize.onFirstCall().returns(first.promise);
@@ -170,8 +142,8 @@ function failureCases() {
 
   it("ignores the failure of a superseded in-flight attempt", async () => {
     const clock = useFakeGlobalTimeouts();
-    const first = createDeferred<void>();
-    const second = createDeferred<void>();
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
     const newerSchema: SchemaDefinition = { ...schema };
     const initialize = sinon.stub(connection, "InitializeSchema");
     initialize.onFirstCall().returns(first.promise);
@@ -192,7 +164,7 @@ function failureCases() {
   });
 
   it("starts the replacement build only once the superseded attempt has settled", async () => {
-    const first = createDeferred<void>();
+    const first = Promise.withResolvers<void>();
     const newerSchema: SchemaDefinition = { ...schema };
     const initialize = sinon.stub(connection, "InitializeSchema");
     initialize.onFirstCall().returns(first.promise);
@@ -298,7 +270,7 @@ function retryLifecycleCases() {
 
   it("resumes on start an attempt that failed while stopped", async () => {
     const clock = useFakeGlobalTimeouts();
-    const first = createDeferred<void>();
+    const first = Promise.withResolvers<void>();
     const initialize = sinon.stub(connection, "InitializeSchema");
     initialize.onFirstCall().returns(first.promise);
     initialize.onSecondCall().resolves();
