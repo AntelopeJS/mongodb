@@ -2,17 +2,16 @@ import type { Document } from "mongodb";
 import type { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 import type { ValueProxyOrValue } from "@antelopejs/interface-database";
 import type {
+  IndexBound,
   IndexKeys,
-  QueryStage,
 } from "@antelopejs/interface-database/common";
 
-import { ownEntry } from "./utils";
+import { ownEntry, PRIMARY_KEY } from "./utils";
 import { GetExternalCollection } from "./schema";
 import { IsConstantKeys, IsConstantValue } from "./expression";
 import type { ExternalCollection, KeyClass } from "./external-descriptor";
 import {
   type BsonValue,
-  IsKeyScalar,
   JoinKey,
   KeyExpression,
   KeyMatch,
@@ -25,40 +24,10 @@ import {
   RefuseNamedInstance,
 } from "./external-refusals";
 
-type RangeBound = QueryStage<"between">["args"][number];
-
-const ID_FIELD = "_id";
 const NOTHING: Document = { _id: { $in: [] } };
 const KEY_ELEMENT = "key";
 /** The type classes of an id that a string field reads as its text. */
 const ID_CLASSES = ["objectId", "uuid"] as const;
-
-/**
- * The stages that run on an external collection's raw documents when they come before every
- * other: each decides for itself whether it needs the normalized row first.
- */
-const RAW_STAGES = new Set([
-  "get",
-  "getAll",
-  "between",
-  "filter",
-  "orderBy",
-  "slice",
-  "nth",
-  "count",
-  "sum",
-  "avg",
-  "min",
-  "max",
-  "insert",
-  "update",
-  "replace",
-  "delete",
-]);
-
-export function RunsOnRawDocuments(stage: QueryStage): boolean {
-  return RAW_STAGES.has(stage.stage);
-}
 
 /** The collection an external read addresses, refusing a named instance and a feed. */
 export function ExternalTarget(
@@ -106,7 +75,7 @@ export function KeysFilter(
     return undefined;
   }
   const values = Array.isArray(keys) ? keys : [keys];
-  if (field === ID_FIELD) {
+  if (field === PRIMARY_KEY) {
     return KeyMatch(RequireKey(external), values);
   }
   const filters = values.map((value) =>
@@ -127,15 +96,19 @@ export function KeysFilter(
 export function KeyRange(
   external: ExternalCollection,
   field: string,
-  low: RangeBound,
-  high: RangeBound,
+  low: IndexBound,
+  high: IndexBound,
 ): Document | undefined {
-  if (field !== ID_FIELD || !IsConstantValue(low) || !IsConstantValue(high)) {
+  if (
+    field !== PRIMARY_KEY ||
+    !IsConstantValue(low) ||
+    !IsConstantValue(high)
+  ) {
     return undefined;
   }
   const keyClass = RequireKey(external);
-  const [lowKey] = KeyValues(keyClass, IsKeyScalar(low) ? [low] : []);
-  const [highKey] = KeyValues(keyClass, IsKeyScalar(high) ? [high] : []);
+  const [lowKey] = KeyValues(keyClass, [low]);
+  const [highKey] = KeyValues(keyClass, [high]);
   return lowKey === undefined || highKey === undefined
     ? NOTHING
     : { _id: { $gte: lowKey, $lt: highKey } };
@@ -166,7 +139,7 @@ export function LookupCandidates(
   otherKey: string,
   local: string,
 ): Document {
-  const key = otherKey === ID_FIELD ? other.key : undefined;
+  const key = otherKey === PRIMARY_KEY ? other.key : undefined;
   const nativeTypes = ownEntry(other.fields, otherKey)?.nativeTypes ?? [];
   const ids = ID_CLASSES.filter((type) => nativeTypes.includes(type));
   const convert = (value: string): BsonValue[] => {

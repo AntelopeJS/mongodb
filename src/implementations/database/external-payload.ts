@@ -9,20 +9,19 @@ import {
 } from "mongodb";
 
 import {
-  type DeclaredKind,
   type ExternalCollection,
   type FieldDescriptor,
+  type KeyClass,
   WRITES,
   type WriteType,
 } from "./external-descriptor";
-import { ownEntry } from "./utils";
+import { INSTANCE_FIELD, isString, ownEntry, PRIMARY_KEY } from "./utils";
 import { InvalidValues, type InvalidValue } from "./external-errors";
 import {
   type BsonDocument,
   type BsonValue,
   ConstantKind,
   ExactLong,
-  KeyText,
   KeyValues,
   ReadExpression,
 } from "./external-read";
@@ -52,8 +51,6 @@ export interface UnconvertedValue {
   differs: Document;
 }
 
-const ID_FIELD = "_id";
-const DROPPED_KEYS = new Set(["_instance"]);
 const INT32_MAX = 2 ** 31 - 1;
 const INT32_MIN = -(2 ** 31);
 const ISO_TEXT =
@@ -63,49 +60,21 @@ const GENERATED_KEYS = new Map<string, () => BsonValue>([
   ["objectId", () => new ObjectId()],
   ["uuid", () => new UUID()],
 ]);
-const SCALAR_KINDS = new Set<DeclaredKind>([
-  "string",
-  "number",
-  "boolean",
-  "date",
-]);
 
-const BSON_TYPE_NAMES: Record<WriteType, string> = {
-  objectId: "objectId",
-  uuid: "binData",
-  string: "string",
-  int: "int",
-  long: "long",
-  double: "double",
-  decimal: "decimal",
-  date: "date",
-  bool: "bool",
+const EXPECTED: Record<WriteType, string> = {
+  objectId: "expects an ObjectId: 24 hexadecimal characters",
+  uuid: "expects a UUID",
+  string: "expects a string",
+  int: "expects an integer between -2^31 and 2^31-1",
+  long: "expects an integer within the safe range, or the text of a 64-bit one",
+  double: "expects a finite number",
+  decimal: "expects a finite number, or a decimal text of at most 34 digits",
+  date: "expects a date, or the ISO 8601 text of one",
+  bool: "expects a boolean",
 };
-
-const EXPECTED = new Map<WriteType, string>([
-  ["objectId", "expects an ObjectId: 24 hexadecimal characters"],
-  ["uuid", "expects a UUID"],
-  ["string", "expects a string"],
-  ["int", "expects an integer between -2^31 and 2^31-1"],
-  [
-    "long",
-    "expects an integer within the safe range, or the text of a 64-bit one",
-  ],
-  ["double", "expects a finite number"],
-  [
-    "decimal",
-    "expects a finite number, or a decimal text of at most 34 digits",
-  ],
-  ["date", "expects a date, or the ISO 8601 text of one"],
-  ["bool", "expects a boolean"],
-]);
 
 function NumberOf(value: BsonValue): number | undefined {
   return ConstantKind(value) === "number" ? Number(value) : undefined;
-}
-
-function TextOf(value: BsonValue): string | undefined {
-  return ConstantKind(value) === "string" ? KeyText(value) : undefined;
 }
 
 function ValidDate(date: Date): Date | undefined {
@@ -125,7 +94,7 @@ function IsoDate(text: string): Date | undefined {
 function DateOf(value: BsonValue): Date | undefined {
   return value instanceof Date
     ? ValidDate(value)
-    : IsoDate(TextOf(value) ?? "");
+    : IsoDate(isString(value) ? value : "");
 }
 
 function LongOf(value: BsonValue): Long | undefined {
@@ -133,9 +102,8 @@ function LongOf(value: BsonValue): Long | undefined {
   if (number !== undefined) {
     return Number.isSafeInteger(number) ? Long.fromNumber(number) : undefined;
   }
-  const text = TextOf(value);
-  return text !== undefined && /^-?\d+$/.test(text)
-    ? ExactLong(text)
+  return isString(value) && /^-?\d+$/.test(value)
+    ? ExactLong(value)
     : undefined;
 }
 
@@ -144,7 +112,9 @@ function DecimalOf(value: BsonValue): Decimal128 | undefined {
   const text =
     number !== undefined && Number.isFinite(number)
       ? String(number)
-      : TextOf(value);
+      : isString(value)
+        ? value
+        : undefined;
   if (text === undefined || !DECIMAL_TEXT.test(text)) {
     return undefined;
   }
@@ -158,11 +128,8 @@ function DecimalOf(value: BsonValue): Decimal128 | undefined {
 const WRITERS: Record<WriteType, (value: BsonValue) => BsonValue | undefined> =
   {
     objectId: (value) => KeyValues("objectId", [value])[0],
-    uuid: (value) => {
-      const text = TextOf(value);
-      return text === undefined ? undefined : KeyValues("uuid", [text])[0];
-    },
-    string: (value) => TextOf(value),
+    uuid: (value) => KeyValues("uuid", [value])[0],
+    string: (value) => (isString(value) ? value : undefined),
     int: (value) => {
       const number = NumberOf(value);
       return number !== undefined &&
@@ -184,8 +151,6 @@ const WRITERS: Record<WriteType, (value: BsonValue) => BsonValue | undefined> =
     bool: (value) => (ConstantKind(value) === "boolean" ? value : undefined),
   };
 
-const WRITER_BY_TYPE = new Map(Object.entries(WRITERS));
-
 const WIDENED = new Set<WriteType>(["int", "long"]);
 
 /**
@@ -197,7 +162,7 @@ function Written(
   writeType: WriteType,
   value: BsonValue,
 ): BsonValue | undefined {
-  const converted = WRITER_BY_TYPE.get(writeType)?.(value);
+  const converted = WRITERS[writeType](value);
   const isWidened = kind === "number" && WIDENED.has(writeType);
   return converted === undefined && isWidened
     ? WRITERS.double(value)
@@ -222,14 +187,14 @@ function Converted(
   writeType: WriteType,
   value: BsonValue,
 ): BsonValue {
-  if (value === null || value === undefined) {
+  if (value === null) {
     return null;
   }
   const converted = Written(descriptor, writeType, value);
   if (converted === undefined) {
     walk.failures.push({
       field: descriptor.field,
-      reason: EXPECTED.get(writeType) ?? "",
+      reason: EXPECTED[writeType],
     });
   }
   return converted ?? null;
@@ -254,7 +219,7 @@ function StoredTypeExpression(
     walk.unconverted.push({
       failure: {
         field: descriptor.field,
-        reason: EXPECTED.get(writeType) ?? "",
+        reason: EXPECTED[writeType],
       },
       differs: {
         $ne: [
@@ -270,12 +235,17 @@ function StoredTypeExpression(
     (type) => type !== writeType && descriptor.nativeTypes.includes(type),
   );
   return others.reduce<BsonValue>((otherwise, type) => {
-    const converted = WRITER_BY_TYPE.get(type)?.(value);
+    const converted = WRITERS[type](value);
     return converted === undefined
       ? otherwise
       : {
           $cond: [
-            { $eq: [{ $type: `$${descriptor.field}` }, BSON_TYPE_NAMES[type]] },
+            {
+              $eq: [
+                { $type: `$${descriptor.field}` },
+                type === "uuid" ? "binData" : type,
+              ],
+            },
             { $literal: converted },
             otherwise,
           ],
@@ -290,12 +260,9 @@ function StoredTypeExpression(
 function Guarded(
   walk: Walk,
   descriptor: FieldDescriptor,
+  writeType: WriteType,
   value: BsonValue,
 ): BsonValue {
-  const writeType = descriptor.writeType;
-  if (!writeType) {
-    return `$${descriptor.field}`;
-  }
   const unchanged = {
     $eq: [
       ReadExpression(descriptor),
@@ -304,17 +271,13 @@ function Guarded(
   };
   return {
     $cond: [
-      IsAbsent(value) && writeType !== "uuid"
+      (value === null || value === undefined) && writeType !== "uuid"
         ? { $or: [unchanged, UnreadBinary(descriptor)] }
         : unchanged,
       `$${descriptor.field}`,
       StoredTypeExpression(walk, descriptor, writeType, value),
     ],
   };
-}
-
-function IsAbsent(value: BsonValue): boolean {
-  return value === null || value === undefined;
 }
 
 /**
@@ -346,7 +309,7 @@ function WriteField(
   if (walk.mode === "insert" && value === undefined) {
     return;
   }
-  if (!SCALAR_KINDS.has(descriptor.kind) || !descriptor.writeType) {
+  if (!descriptor.writeType) {
     if (walk.mode === "insert") {
       walk.failures.push({
         field: name,
@@ -358,14 +321,14 @@ function WriteField(
   payload.fields[name] =
     walk.mode === "insert"
       ? Converted(walk, descriptor, descriptor.writeType, value)
-      : Guarded(walk, descriptor, value);
+      : Guarded(walk, descriptor, descriptor.writeType, value);
 }
 
 /**
- * Splits a payload for an external collection, per §5 of the design: declared scalar fields are
- * written, converted to their native write type or guarded; objects and arrays are read-only;
- * `_instance` is dropped; any other key is refused by name. Every failure is collected, and the
- * write is refused before anything is sent.
+ * Splits a payload for an external collection: declared scalar fields are written, converted to
+ * their native write type or guarded; objects and arrays are read-only; `_instance` is dropped;
+ * any other key is refused by name. Every failure is collected, and the write is refused before
+ * anything is sent.
  */
 export function SplitPayload(
   collection: ExternalCollection,
@@ -379,16 +342,16 @@ export function SplitPayload(
     unconverted: walk.unconverted,
   };
   for (const [name, value] of Object.entries(document)) {
-    if (name === ID_FIELD) {
+    if (name === PRIMARY_KEY) {
       payload.key = value;
-    } else if (!DROPPED_KEYS.has(name)) {
+    } else if (name !== INSTANCE_FIELD) {
       WriteField(walk, payload, name, value);
     }
   }
   if (mode === "replace") {
     const documentFields = new Set(Object.keys(document));
     payload.removed = Object.values(collection.fields)
-      .filter((descriptor) => SCALAR_KINDS.has(descriptor.kind))
+      .filter((descriptor) => descriptor.writeType !== undefined)
       .map((descriptor) => descriptor.field)
       .filter((field) => !documentFields.has(field));
   }
@@ -401,23 +364,26 @@ export function SplitPayload(
 /** A new document's `_id`: the one given, parsed as the key type class, or a generated one. */
 export function NewKey(
   collection: ExternalCollection,
+  key: KeyClass,
   given: BsonValue,
 ): BsonValue {
-  const key = collection.key;
-  if (given !== undefined && given !== null && key) {
+  if (given !== undefined && given !== null) {
     const [parsed] = KeyValues(key, [given]);
     if (parsed === undefined) {
       throw InvalidValues(collection.collection, [
-        { field: ID_FIELD, reason: `does not parse as a key of type ${key}` },
+        {
+          field: PRIMARY_KEY,
+          reason: `does not parse as a key of type ${key}`,
+        },
       ]);
     }
     return parsed;
   }
-  const generate = key ? GENERATED_KEYS.get(key) : undefined;
+  const generate = GENERATED_KEYS.get(key);
   if (!generate) {
     throw InvalidValues(collection.collection, [
       {
-        field: ID_FIELD,
+        field: PRIMARY_KEY,
         reason: `is required: keys of type ${key} are not generated`,
       },
     ]);

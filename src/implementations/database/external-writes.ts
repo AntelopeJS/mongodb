@@ -44,15 +44,13 @@ const KEY_RENDERINGS: Record<KeyClass, (key: BsonValue) => string> = {
   date: (key) => (key instanceof Date ? key.toISOString() : ""),
 };
 
-const KEY_RENDERING_BY_CLASS = new Map(Object.entries(KEY_RENDERINGS));
-
 function KeyTextOf(key: BsonValue): string {
   return key instanceof BSON.Long ? key.toString() : (KeyText(key) ?? "");
 }
 
 /** A key as reads render it. */
 function RenderKey(key: KeyClass, value: BsonValue): string {
-  return KEY_RENDERING_BY_CLASS.get(key)?.(value) ?? "";
+  return KEY_RENDERINGS[key](value);
 }
 
 /**
@@ -150,7 +148,7 @@ async function Insert(
         payload.unconverted.map((unconverted) => unconverted.failure),
       );
     }
-    return { ...payload, key: NewKey(collection, payload.key) };
+    return { ...payload, key: NewKey(collection, key, payload.key) };
   });
   if (!conflict) {
     const documents = prepared.map((payload): Document => ({

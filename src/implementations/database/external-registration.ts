@@ -10,8 +10,6 @@ import {
   type ExternalCollection,
 } from "./external-descriptor";
 
-export type { ExternalCollection } from "./external-descriptor";
-
 /**
  * Describes every table of an external schema from the collection of the same name, and creates,
  * alters and drops nothing. A table the database cannot honour fails the whole registration with

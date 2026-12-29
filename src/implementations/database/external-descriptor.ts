@@ -9,7 +9,7 @@ import {
   type SampledType,
   UUID_SUBTYPE,
 } from "./external-probe";
-import { isObjectInstance, ownEntry } from "./utils";
+import { isObjectInstance, ownEntry, PRIMARY_KEY } from "./utils";
 
 /** A declaration's kind, as `TableDefinition.fields` spells it. */
 export type DeclaredKind =
@@ -47,7 +47,7 @@ export interface FieldDescriptor {
   kind: DeclaredKind;
   /** The kind of each element of an array declaration. */
   element?: DeclaredKind;
-  /** The non-null native types the registration sample saw, most frequent first. */
+  /** The non-null native types the registration sample saw. */
   nativeTypes: string[];
   /** Present on a scalar declaration: what an insert writes. Objects and arrays are read-only. */
   writeType?: WriteType;
@@ -62,7 +62,6 @@ export type CollectionKind = "collection" | "view" | "timeseries";
  */
 export interface ExternalCollection {
   collection: string;
-  kind: CollectionKind;
   /** Whether the collection compares text by a collation of its own, where two texts may be equal. */
   collated: boolean;
   key?: KeyClass;
@@ -83,11 +82,10 @@ export interface DeclaredTable {
   table: TableDefinition;
 }
 
-const ID_FIELD = "_id";
 const ARRAY_SUFFIX = "[]";
 const DOMINANT_SHARE = 0.8;
 const PERCENT = 100;
-const NULL_TYPES = new Set(["null", "undefined", "missing"]);
+const NULL_TYPES = new Set(["null", "undefined"]);
 /** The field names registration refuses: MongoDB reads them as a path or an operator. */
 export const UNADDRESSABLE_NAME = /^\$|\./;
 const INTEGER_LIKE = /^(0|[1-9]\d*)$/;
@@ -101,9 +99,10 @@ const SCALAR_KINDS = new Map<string, DeclaredKind>([
   ["any", "any"],
 ]);
 
-const NUMERIC_TYPES = ["int", "long", "double", "decimal"];
+/** Numeric types in write preference order, narrowest first. */
+const NUMERIC_TYPES = ["int", "long", "double", "decimal"] as const;
 
-/** The native types each declared kind reads, as §2's matrix gives them. */
+/** The native types each declared kind reads. */
 export const READS: Record<DeclaredKind, readonly string[]> = {
   string: ["string", "objectId", "uuid", "decimal", "long"],
   number: NUMERIC_TYPES,
@@ -117,7 +116,7 @@ export const READS: Record<DeclaredKind, readonly string[]> = {
 /** The native types a value of each declared kind is written as, all of which it reads back. */
 export const WRITES: Partial<Record<DeclaredKind, readonly WriteType[]>> = {
   string: ["string", "objectId", "uuid", "decimal", "long"],
-  number: ["int", "long", "double", "decimal"],
+  number: NUMERIC_TYPES,
   boolean: ["bool"],
   date: ["date"],
 };
@@ -153,11 +152,13 @@ function PathOf(declared: DeclaredTable, field?: string): string {
   return field === undefined ? table : `${table}.${field}`;
 }
 
-function ParseToken(token: string, path: string): DeclaredKind {
+type DeclaredFieldType = Pick<FieldDescriptor, "kind" | "element">;
+
+function ParseToken(token: string, path: string): DeclaredFieldType {
   const normalized = token.trim().toLowerCase();
   if (normalized.endsWith(ARRAY_SUFFIX)) {
-    ParseToken(normalized.slice(0, -ARRAY_SUFFIX.length), path);
-    return "array";
+    const inner = ParseToken(normalized.slice(0, -ARRAY_SUFFIX.length), path);
+    return { kind: "array", element: inner.kind };
   }
   const kind = SCALAR_KINDS.get(normalized);
   if (!kind) {
@@ -165,7 +166,7 @@ function ParseToken(token: string, path: string): DeclaredKind {
       `Unsupported field type '${token}' for '${path}'. Supported: ${SUPPORTED_TOKENS}, optionally suffixed with [], a nested record, or an io-ts codec`,
     );
   }
-  return kind;
+  return { kind };
 }
 
 function IsCodec(type: FieldType): boolean {
@@ -178,31 +179,18 @@ function IsCodec(type: FieldType): boolean {
 }
 
 /** The kind a field declaration reads as: a token, an array of one, a nested record, or a codec. */
-function ElementKindOf(
-  type: FieldType,
-  path: string,
-): DeclaredKind | undefined {
+function DeclaredKindOf(type: FieldType, path: string): DeclaredFieldType {
   if (Array.isArray(type)) {
-    return type.length > 0 ? DeclaredKindOf(type[0], path) : undefined;
-  }
-  if (isObjectInstance(type)) {
-    return undefined;
-  }
-  const token = String(type).trim().toLowerCase();
-  return token.endsWith(ARRAY_SUFFIX)
-    ? ParseToken(token.slice(0, -ARRAY_SUFFIX.length), path)
-    : undefined;
-}
-
-function DeclaredKindOf(type: FieldType, path: string): DeclaredKind {
-  if (Array.isArray(type)) {
-    return "array";
+    return {
+      kind: "array",
+      element: type.length > 0 ? DeclaredKindOf(type[0], path).kind : undefined,
+    };
   }
   if (IsCodec(type)) {
-    return "any";
+    return { kind: "any" };
   }
   if (isObjectInstance(type)) {
-    return "object";
+    return { kind: "object" };
   }
   return ParseToken(String(type), path);
 }
@@ -237,14 +225,6 @@ interface WriteChoice {
   warning?: string;
 }
 
-/** Numeric types from narrowest to broadest: each holds every value of those before it. */
-const NUMBER_BREADTH: readonly WriteType[] = [
-  "int",
-  "long",
-  "double",
-  "decimal",
-];
-
 /**
  * The narrowest numeric type that holds every sampled numeric value, among the allowed ones: a
  * field of ints and a few doubles writes doubles, never ints a fraction would not fit.
@@ -254,13 +234,13 @@ function CoveringNumber(
   values: SampledType[],
 ): WriteType | undefined {
   const sampled = values
-    .map((entry) => NUMBER_BREADTH.findIndex((type) => type === entry.type))
+    .map((entry) => NUMERIC_TYPES.findIndex((type) => type === entry.type))
     .filter((index) => index >= 0);
   if (sampled.length === 0) {
     return undefined;
   }
   const widest = Math.max(...sampled);
-  return NUMBER_BREADTH.slice(widest).find((type) => allowed.includes(type));
+  return NUMERIC_TYPES.slice(widest).find((type) => allowed.includes(type));
 }
 
 function ChooseWriteType(
@@ -323,6 +303,7 @@ function DescribeField(
   declared: DeclaredTable,
   facts: CollectionFacts,
   field: string,
+  declaredType: FieldType,
   warnings: string[],
 ): FieldDescriptor {
   const path = PathOf(declared, field);
@@ -331,11 +312,7 @@ function DescribeField(
       `Field '${path}' cannot be declared: MongoDB reads a name with a dot or a leading $ as a path or an operator`,
     );
   }
-  const declaredType = ownEntry(declared.table.fields, field);
-  if (declaredType === undefined) {
-    throw new Error(`Field '${path}' is not declared`);
-  }
-  const kind = DeclaredKindOf(declaredType, path);
+  const { kind, element } = DeclaredKindOf(declaredType, path);
   const values = ValueTypes(facts.sample, field);
   const lossy = LossyWarning(kind, values);
   if (lossy) {
@@ -345,14 +322,11 @@ function DescribeField(
   if (choice.warning) {
     warnings.push(`Field '${path}': ${choice.warning}`);
   }
-  const nativeTypes = [...values]
-    .sort((left, right) => right.count - left.count)
-    .map((entry) => entry.type);
   return {
     field,
     kind,
-    element: ElementKindOf(declaredType, path),
-    nativeTypes,
+    element,
+    nativeTypes: values.map((entry) => entry.type),
     writeType: choice.writeType,
   };
 }
@@ -401,10 +375,6 @@ export function KeyOf(facts: KeyFacts): KeyFinding {
   return { key: firstClass };
 }
 
-function DeclaresId(table: TableDefinition): boolean {
-  return ID_FIELD in (table.fields ?? {});
-}
-
 /**
  * Builds a declared table's descriptor from what the probe read, with nothing created: the key
  * type class from the `_id` index ends, and per declared field its kind and its write type. A
@@ -419,9 +389,9 @@ export function DescribeCollection(
   const notices: string[] = [];
   const keyFinding = KeyOf(facts);
   if (!keyFinding.key) {
-    if (DeclaresId(declared.table)) {
+    if (Object.hasOwn(declared.table.fields ?? {}, PRIMARY_KEY)) {
       throw new Error(
-        `Field '${PathOf(declared, ID_FIELD)}' is declared, but collection ${facts.name} has no usable _id: ${keyFinding.reason}; remove it`,
+        `Field '${PathOf(declared, PRIMARY_KEY)}' is declared, but collection ${facts.name} has no usable _id: ${keyFinding.reason}; remove it`,
       );
     }
     notices.push(
@@ -429,16 +399,23 @@ export function DescribeCollection(
     );
   }
   const fields: Record<string, FieldDescriptor> = {};
-  for (const field of Object.keys(declared.table.fields ?? {})) {
-    if (field !== ID_FIELD) {
-      fields[field] = DescribeField(declared, facts, field, warnings);
+  for (const [field, declaredType] of Object.entries(
+    declared.table.fields ?? {},
+  )) {
+    if (field !== PRIMARY_KEY) {
+      fields[field] = DescribeField(
+        declared,
+        facts,
+        field,
+        declaredType,
+        warnings,
+      );
     }
   }
   warnings.push(...UnservedIndexWarnings(declared, facts));
   return {
     collection: {
       collection: facts.name,
-      kind: facts.kind,
       collated: facts.collated,
       key: keyFinding.key,
       fields,

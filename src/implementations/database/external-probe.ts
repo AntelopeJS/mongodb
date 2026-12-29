@@ -96,18 +96,6 @@ export function TimeLimit(): Document {
   return maxTimeMS === undefined ? {} : { maxTimeMS };
 }
 
-function MissingCollection(db: Db, path: string, name: string): Error {
-  return new Error(
-    `Table '${path}' reads collection ${name}, which database ${db.databaseName} does not have`,
-  );
-}
-
-function UnreadableCollection(db: Db, path: string, name: string): Error {
-  return new Error(
-    `Table '${path}' reads collection ${name}, which the connected account cannot read in database ${db.databaseName}`,
-  );
-}
-
 function SubtypeOf(value: IdValue): number | undefined {
   return value instanceof Binary ? value.sub_type : undefined;
 }
@@ -281,10 +269,6 @@ async function ReadFacts(
   };
 }
 
-function IsUnauthorized(error: Error): boolean {
-  return error instanceof MongoServerError && error.code === UNAUTHORIZED_CODE;
-}
-
 /**
  * Reads what registration needs of one collection, and writes nothing: its index key patterns, the
  * two ends of its `_id` index, and the native types of one `$sample` of 1000 documents grouped by
@@ -297,13 +281,17 @@ export async function ProbeCollection(
   info: CollectionInfo | undefined,
 ): Promise<CollectionFacts> {
   if (!info) {
-    throw MissingCollection(db, path, name);
+    throw new Error(
+      `Table '${path}' reads collection ${name}, which database ${db.databaseName} does not have`,
+    );
   }
   try {
     return await ReadFacts(db, info);
   } catch (error) {
-    if (error instanceof Error && IsUnauthorized(error)) {
-      throw UnreadableCollection(db, path, name);
+    if (error instanceof MongoServerError && error.code === UNAUTHORIZED_CODE) {
+      throw new Error(
+        `Table '${path}' reads collection ${name}, which the connected account cannot read in database ${db.databaseName}`,
+      );
     }
     throw error;
   }

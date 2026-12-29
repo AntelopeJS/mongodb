@@ -7,13 +7,12 @@ import {
   Constant,
   ConstantKind,
   type FieldComparison,
-  IsCompiledExpression,
   IsPlainDocument,
   KeyExpression,
   KeyText,
   KeyValues,
 } from "./external-read";
-import { ownEntry, PRIMARY_KEY } from "./utils";
+import { isString, ownEntry, PRIMARY_KEY } from "./utils";
 
 /** The stored values a field compares by, in the order MongoDB gives the types. */
 interface ValueClass {
@@ -267,7 +266,8 @@ export function StoredBounds(
   for (const part of LeadingParts(expression)) {
     const comparison = ComparisonOf(part);
     const isConstant =
-      comparison !== undefined && !IsCompiledExpression(comparison.operand);
+      comparison !== undefined &&
+      !(isString(comparison.operand) && comparison.operand.startsWith("$"));
     const whole = isConstant
       ? SameText(collection, comparison)
       : EitherBounds(collection, part);
