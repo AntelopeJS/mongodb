@@ -10,7 +10,7 @@ import {
   type SchemaDefinition,
 } from "../connection";
 import { collectionName } from "../implementations/database/utils";
-import { AdminClient } from "./fixture";
+import { AdminClient, WithAccount } from "./fixture";
 
 const OWNED_DATABASE = "antelopejs_owned_race";
 const OWNED_USER = "owned_read_write";
@@ -19,14 +19,6 @@ const SCHEMA_ID = "replicas";
 const TABLE_ID = "orders";
 const SCHEMA: SchemaDefinition = { [TABLE_ID]: { indexes: {} } };
 const INSTANCE_INDEX = "_instance";
-
-function OwnedUrl(url: string): string {
-  const target = new URL(url);
-  target.username = OWNED_USER;
-  target.password = OWNED_PASSWORD;
-  target.searchParams.set("authSource", OWNED_DATABASE);
-  return target.toString();
-}
 
 describe("an owned instance on a readWrite account", () => {
   let admin: MongoClient;
@@ -43,7 +35,12 @@ describe("an owned instance on a readWrite account", () => {
       pwd: OWNED_PASSWORD,
       roles: [{ role: "readWrite", db: OWNED_DATABASE }],
     });
-    const url = OwnedUrl(configured.url);
+    const url = WithAccount(
+      configured.url,
+      OWNED_USER,
+      OWNED_PASSWORD,
+      OWNED_DATABASE,
+    );
     SetOptions({ mode: "owned", url, database: OWNED_DATABASE });
     await Connect(url, OWNED_DATABASE);
     otherReplica = await MongoClient.connect(url);

@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import sinon from "sinon";
 import { expect } from "chai";
 import { Collection } from "mongodb";
@@ -30,10 +31,6 @@ const tables: connection.SchemaDefinition = {
   [SLOW_TABLE]: { indexes: {} },
 };
 
-function delay(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
-}
-
 describe("InitializeSchema failure", () => {
   afterEach(async () => {
     sinon.restore();
@@ -57,10 +54,9 @@ describe("InitializeSchema failure", () => {
       return createIndexes.wrappedMethod.call(this, ...args);
     });
 
-    const error = await connection.InitializeSchema(SCHEMA_ID, tables).then(
-      () => undefined,
-      (rejection: unknown) => rejection,
-    );
+    const error = await connection
+      .InitializeSchema(SCHEMA_ID, tables)
+      .catch((rejection: unknown) => rejection);
 
     sinon.restore();
     const db = await connection.GetDatabase();
@@ -88,10 +84,7 @@ describe("InitializeSchema failure", () => {
           },
         },
       })
-      .then(
-        () => undefined,
-        (rejection: unknown) => rejection,
-      );
+      .catch((rejection: unknown) => rejection);
 
     const indexes = await db.collection(name).indexes();
     await db.dropCollection(name);
@@ -117,10 +110,9 @@ describe("InitializeSchema failure", () => {
       ]),
     );
 
-    const error = await connection.InitializeSchema(MANY_SCHEMA_ID, many).then(
-      () => undefined,
-      (rejection: unknown) => rejection,
-    );
+    const error = await connection
+      .InitializeSchema(MANY_SCHEMA_ID, many)
+      .catch((rejection: unknown) => rejection);
 
     sinon.restore();
     const db = await connection.GetDatabase();
@@ -158,10 +150,7 @@ describe("InitializeSchema failure order", () => {
         late: { indexes: {} },
         early: { indexes: {} },
       })
-      .then(
-        () => undefined,
-        (rejection: unknown) => rejection,
-      );
+      .catch((rejection: unknown) => rejection);
 
     sinon.restore();
     const db = await connection.GetDatabase();

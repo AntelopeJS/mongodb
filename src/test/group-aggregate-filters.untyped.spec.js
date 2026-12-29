@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { Schema } from "@antelopejs/interface-database/schema";
 
+import { SAMPLE_INVOICES } from "./invoice-rows";
+
 const INSTANCE = "one";
 
 const schema = new Schema("group-aggregate-filters", {
@@ -10,14 +12,7 @@ const invoices = () => schema.instance(INSTANCE).table("invoices");
 describe("a filter or a map of a group that reads an aggregate of the group", () => {
   before(async () => {
     await schema.createInstance(INSTANCE).run();
-    await invoices()
-      .insert([
-        { _id: "a", currency: "EUR", total: 500, updatedAt: 1, tags: [1, 9] },
-        { _id: "b", currency: "EUR", total: 0, updatedAt: 3, tags: [5] },
-        { _id: "c", currency: "EUR", total: 0, updatedAt: 2, tags: [4] },
-        { _id: "d", currency: "USD", total: 0, updatedAt: 4, tags: [0] },
-      ])
-      .run();
+    await invoices().insert(SAMPLE_INVOICES).run();
   });
 
   after(async () => {
@@ -83,7 +78,7 @@ describe("a filter or a map of a group that reads an aggregate of the group", ()
     assert.deepEqual(
       new Set(result),
       new Set([
-        { currency: "EUR", below: ["b", "c"] },
+        { currency: "EUR", below: ["eur-0-a", "eur-0-b"] },
         { currency: "USD", below: [] },
       ]),
     );

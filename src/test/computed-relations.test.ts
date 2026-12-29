@@ -1,13 +1,7 @@
 import assert from "node:assert";
 import { expect } from "chai";
 import type { ValueProxy } from "@antelopejs/interface-database";
-import {
-  Schema,
-  type SchemaDefinition,
-} from "@antelopejs/interface-database/schema";
-
-import * as connection from "../connection";
-import { collectionName } from "../implementations/database/utils";
+import { Schema } from "@antelopejs/interface-database/schema";
 
 interface Category {
   _id: string;
@@ -53,23 +47,10 @@ const PRODUCT_ROWS: Product[] = [
   { _id: "prod-3", name: "Third", category: "cat-a", stock: 20 },
 ];
 
-const definition: SchemaDefinition = {
+const schema = new Schema<CatalogTables>(SCHEMA_ID, {
   [CATEGORIES]: { fields: {}, indexes: {} },
   [PRODUCTS]: { fields: {}, indexes: { stock: {} } },
-};
-
-let schema: Schema<CatalogTables>;
-
-async function createSchema(): Promise<Schema<CatalogTables>> {
-  for (const table of [CATEGORIES, PRODUCTS]) {
-    const collection = await connection.GetCollection(
-      collectionName(SCHEMA_ID, table),
-    );
-    await collection.drop().catch(() => undefined);
-  }
-  await connection.InitializeSchema(SCHEMA_ID, definition);
-  return new Schema<CatalogTables>(SCHEMA_ID, definition);
-}
+});
 
 function categories() {
   return schema.instance(TENANT).table(CATEGORIES);
@@ -130,7 +111,6 @@ function expectedRow(product: Product) {
 
 describe("Computed fields followed by a relation lookup", () => {
   before(async () => {
-    schema = await createSchema();
     await categories().insert(CATEGORY_ROWS).run();
     await products().insert(PRODUCT_ROWS).run();
   });

@@ -1,8 +1,7 @@
-import net from "node:net";
-
 import { Binary, BSON, type Document } from "mongodb";
 
-import { isDocument, isString } from "../implementations/database/utils";
+import { isDocument } from "../implementations/database/utils";
+import { Listening, Serving } from "./probe-servers";
 
 const OP_QUERY = 2004;
 const OP_MSG = 2013;
@@ -11,12 +10,6 @@ const OP_MSG_BODY_OFFSET = 21;
 const OP_QUERY_SKIPPED_BYTES = 8;
 const AUTHENTICATION_FAILED = 18;
 const SALT = Buffer.from("probe-scram-salt").toString("base64");
-
-/** A fake MongoDB server and how to close it. */
-export interface ScramServer {
-  port: number;
-  close: () => Promise<void>;
-}
 
 function Reply(requestId: number, document: Document): Buffer {
   const body = BSON.serialize(document);
@@ -53,10 +46,7 @@ function ScramStart(request: Document, iterations: number): Document {
 
 function Answer(command: Document, iterations: number): Document {
   const speculative: unknown = command.speculativeAuthenticate;
-  if (command.saslStart !== undefined) {
-    return { ...ScramStart(command, iterations), ok: 1 };
-  }
-  if (["hello", "ismaster", "isMaster"].some((name) => name in command)) {
+  if (["hello", "ismaster"].some((name) => name in command)) {
     const hello: Document = {
       ismaster: true,
       isWritablePrimary: true,
@@ -79,12 +69,9 @@ function Answer(command: Document, iterations: number): Document {
  */
 export async function StartScramServer(
   iterations: number,
-): Promise<ScramServer> {
-  const sockets = new Set<net.Socket>();
-  const server = net.createServer((socket) => {
-    sockets.add(socket);
-    socket.on("close", () => sockets.delete(socket));
-    socket.on("error", () => undefined);
+): Promise<{ port: number; close: () => Promise<void> }> {
+  const { server, close } = Serving({}, (socket, track) => {
+    track(socket);
     let pending = Buffer.alloc(0);
     socket.on("data", (chunk) => {
       pending = Buffer.concat([pending, Buffer.from(chunk)]);
@@ -97,18 +84,5 @@ export async function StartScramServer(
       }
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || isString(address)) {
-    throw new Error("The fake server listens on no TCP port");
-  }
-  return {
-    port: address.port,
-    close: async () => {
-      for (const socket of sockets) {
-        socket.destroy();
-      }
-      await new Promise((resolve) => server.close(resolve));
-    },
-  };
+  return { port: await Listening(server), close };
 }

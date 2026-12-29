@@ -6,6 +6,7 @@ import {
   ADMIN_URL_VARIABLE,
   CLIENT_DATABASE,
   SeedClientDatabase,
+  WithAccount,
   WRITER_USER,
 } from "../test-external/fixture";
 import { LAUNCH_TIMEOUT_MS } from "./probe-servers";
@@ -29,24 +30,10 @@ const INSTANCE_OPTIONS = [
 
 let mongod: MongoMemoryReplSet;
 
-function WithAccount(
-  uri: string,
-  user: string,
-  password: string,
-  authSource: string,
-): string {
-  const target = new URL(uri);
-  target.username = user;
-  target.password = password;
-  target.searchParams.set("authSource", authSource);
-  return target.toString();
-}
-
 async function ExternalConfig() {
   mongod = await MongoMemoryReplSet.create({
     instanceOpts: INSTANCE_OPTIONS,
     replSet: {
-      count: 1,
       auth: {
         enable: true,
         customRootName: ROOT_USER,
@@ -71,7 +58,6 @@ async function ExternalConfig() {
 async function OwnedConfig() {
   mongod = await MongoMemoryReplSet.create({
     instanceOpts: INSTANCE_OPTIONS,
-    replSet: { count: 1 },
     binary: { version: MONGODB_VERSION },
   });
   return {
@@ -83,7 +69,6 @@ async function OwnedConfig() {
 
 export default defineConfig({
   name: "mongodb-test",
-  cacheFolder: ".antelope/cache",
   modules: {
     local: {
       source: { type: "local", path: "." },

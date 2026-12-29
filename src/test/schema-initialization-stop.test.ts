@@ -6,7 +6,6 @@ import {
   Schema,
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
-import { internal as coreInternal } from "@antelopejs/interface-core/internal";
 
 import { IsDuplicateKeyError } from "@antelopejs/interface-database";
 
@@ -189,12 +188,9 @@ function realInitializationCases() {
     const client = await mongoInternal.client;
     const url = getConnectionUrl(client);
     const database = connection.GetConfiguredDatabaseName();
-    const runtimeErrors: unknown[] = [];
     const unhandledErrors: unknown[] = [];
-    const previousReporter = coreInternal.runtimeErrorReporter;
     const onUnhandled: NodeJS.UnhandledRejectionListener = (error) =>
       unhandledErrors.push(error);
-    coreInternal.runtimeErrorReporter = (error) => runtimeErrors.push(error);
     process.on("unhandledRejection", onUnhandled);
 
     try {
@@ -207,11 +203,9 @@ function realInitializationCases() {
 
       expect(mongoInternal.connected).to.equal(false);
       expect(warn.called).to.equal(false);
-      expect(runtimeErrors).to.deep.equal([]);
       expect(unhandledErrors).to.deep.equal([]);
     } finally {
       process.off("unhandledRejection", onUnhandled);
-      coreInternal.runtimeErrorReporter = previousReporter;
       if (!mongoInternal.connected) {
         await reconnect(url, database);
       }

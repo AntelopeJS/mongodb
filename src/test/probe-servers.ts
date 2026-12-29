@@ -13,7 +13,7 @@ const SETTLE_POLL_MS = 20;
 export const LAUNCH_TIMEOUT_MS = 120_000;
 
 /** How long a test lets the sockets settle before it counts those still open. */
-export const CLOSE_SETTLE_MS = 1000;
+const CLOSE_SETTLE_MS = 1000;
 
 const RUN_SECRET = randomBytes(6).toString("hex");
 
@@ -30,8 +30,10 @@ function PortOf(server: net.Server): number {
   return address.port;
 }
 
-async function Listening(server: net.Server): Promise<number> {
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+export async function Listening(server: net.Server, port = 0): Promise<number> {
+  await new Promise<void>((resolve) =>
+    server.listen(port, "127.0.0.1", resolve),
+  );
   return PortOf(server);
 }
 
@@ -45,7 +47,7 @@ interface Served {
   close: () => Promise<void>;
 }
 
-function Serving(
+export function Serving(
   options: net.ServerOpts,
   accept: (socket: net.Socket, track: (socket: net.Socket) => void) => void,
 ): Served {
@@ -107,7 +109,6 @@ export async function StartSilentSocket(
  */
 export type Stall = (chunk: Buffer, fromClient: boolean) => boolean;
 
-/** A relay in front of a database server. */
 export interface Relay {
   port: number;
   close: () => Promise<void>;
@@ -154,14 +155,13 @@ export async function StartSocketRelay(
 
 /** The client sockets this process opens to one port, whichever library opens them. */
 export interface ClientSockets {
-  /** How many are not destroyed once all have been, or after `settleMs`. */
-  leftOpenAfter: (settleMs: number) => Promise<number>;
+  /** How many are not destroyed once all have been, or after settling. */
+  leftOpenAfter: () => Promise<number>;
   /** How many connected so far. */
   opened: () => number;
   stop: () => void;
 }
 
-/** Watches the client sockets this process opens to `port` from now on. */
 export function WatchClientSockets(port: number): ClientSockets {
   const sockets = new Set<net.Socket>();
   const track: diagnosticsChannel.ChannelListener = (message) => {
@@ -178,8 +178,8 @@ export function WatchClientSockets(port: number): ClientSockets {
     [...sockets].filter((socket) => !socket.destroyed).length;
   diagnosticsChannel.subscribe("net.client.socket", track);
   return {
-    leftOpenAfter: async (settleMs) => {
-      const until = Date.now() + settleMs;
+    leftOpenAfter: async () => {
+      const until = Date.now() + CLOSE_SETTLE_MS;
       while (leftOpen() > 0 && Date.now() < until) {
         await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
       }

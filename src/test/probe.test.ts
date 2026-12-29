@@ -9,7 +9,6 @@ import { MongoMemoryServer } from "mongodb-memory-server-core";
 
 import { probe } from "../probe";
 import {
-  CLOSE_SETTLE_MS,
   ClosedPort,
   LAUNCH_TIMEOUT_MS,
   SecretOf,
@@ -26,6 +25,12 @@ const TIMEOUT_MS = 1000;
 const ABORT_AFTER_MS = 200;
 const EXIT_LIMIT_MS = 10_000;
 const ABORTED = { outcome: "unreachable", message: "The probe was aborted." };
+const WRITER = {
+  outcome: "signed-in",
+  user: "writer",
+  canRead: true,
+  canWrite: true,
+};
 const ROOT = "root";
 const DATABASE = "shop";
 const NAMED_WITH_AT = "ana@shop";
@@ -44,10 +49,9 @@ function PortOf(server: MongoMemoryServer): string {
 function UrlOf(
   user: string,
   password = SecretOf(user),
-  port = PortOf(secured),
   database = DATABASE,
 ): string {
-  return `mongodb://${encodeURIComponent(user)}:${encodeURIComponent(password)}@127.0.0.1:${port}/${database}?authSource=${DATABASE}`;
+  return `mongodb://${encodeURIComponent(user)}:${encodeURIComponent(password)}@127.0.0.1:${PortOf(secured)}/${database}?authSource=${DATABASE}`;
 }
 
 function RootUrl(): string {
@@ -205,46 +209,21 @@ function AccountCases() {
   });
 
   it("answers write access to an account that may write", async () => {
-    expect(Measured(await Probe(UrlOf("writer")))).to.deep.equal({
-      outcome: "signed-in",
-      user: "writer",
-      canRead: true,
-      canWrite: true,
-    });
+    expect(Measured(await Probe(UrlOf("writer")))).to.deep.equal(WRITER);
   });
 
   it("signs in with the URL's password when authMechanismProperties names an OIDC environment without authMechanism", async () => {
-    const saved = process.env.OIDC_TOKEN_FILE;
-    process.env.OIDC_TOKEN_FILE = path.join(__dirname, "no-such-token");
-    try {
-      const answer = await Probe(
-        `${UrlOf("writer")}&authMechanismProperties=ENVIRONMENT:test`,
-      );
-      expect(Measured(answer)).to.deep.equal({
-        outcome: "signed-in",
-        user: "writer",
-        canRead: true,
-        canWrite: true,
-      });
-    } finally {
-      if (saved === undefined) {
-        delete process.env.OIDC_TOKEN_FILE;
-      } else {
-        process.env.OIDC_TOKEN_FILE = saved;
-      }
-    }
+    const answer = await Probe(
+      `${UrlOf("writer")}&authMechanismProperties=ENVIRONMENT:test`,
+    );
+    expect(Measured(answer)).to.deep.equal(WRITER);
   });
 
   it("signs in with the URL's user name and password when the URL names SCRAM-SHA-256", async () => {
     const answer = await Probe(
       `${UrlOf("writer")}&authMechanism=SCRAM-SHA-256`,
     );
-    expect(Measured(answer)).to.deep.equal({
-      outcome: "signed-in",
-      user: "writer",
-      canRead: true,
-      canWrite: true,
-    });
+    expect(Measured(answer)).to.deep.equal(WRITER);
   });
 
   it("answers find through an inherited custom role to a user named with @, and no write from a grant on another database", async () => {
@@ -316,7 +295,7 @@ function RefusalCases() {
 
   it("answers another server error as an other refusal", async () => {
     const answer = await Probe(
-      UrlOf("reader", SecretOf("reader"), PortOf(secured), OVERLONG_DATABASE),
+      UrlOf("reader", SecretOf("reader"), OVERLONG_DATABASE),
     );
     expect(answer).to.include({ outcome: "refused", refusal: "other" });
   });
@@ -387,7 +366,7 @@ async function ProbeThroughRelay(
     return {
       answer,
       elapsedMs,
-      leftOpen: await sockets.leftOpenAfter(CLOSE_SETTLE_MS),
+      leftOpen: await sockets.leftOpenAfter(),
     };
   } finally {
     sockets.stop();

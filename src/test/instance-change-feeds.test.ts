@@ -62,8 +62,8 @@ function SettlesWithin(
 }
 
 /**
- * One instance's change feed of `rows`. It opens and drains by replacing a probe row, never by an
- * insert, so a feed that drops inserts still opens and the test fails on the missing insert.
+ * One instance's change feed of `rows`. It inserts a probe row once, then opens and drains by
+ * replacing it, so a feed that drops inserts still opens and the test fails on the missing insert.
  */
 class Reader {
   private readonly feed: Feed;
@@ -168,22 +168,19 @@ async function Write(instance: Instance) {
   await table.insert({ _id: removed, n: 3 }).run();
   const doomed = await table.get(removed).run();
   await table.get(removed).delete().run();
-  return {
-    events: [
-      { type: "added", id: kept, old: undefined, new: inserted },
-      { type: "modified", id: kept, old: inserted, new: updated },
-      { type: "added", id: removed, old: undefined, new: doomed },
-      { type: "removed", id: removed, old: doomed, new: undefined },
-    ],
-  };
+  return [
+    { type: "added", id: kept, old: undefined, new: inserted },
+    { type: "modified", id: kept, old: inserted, new: updated },
+    { type: "added", id: removed, old: undefined, new: doomed },
+    { type: "removed", id: removed, old: doomed, new: undefined },
+  ];
 }
 
 /** Opens a feed of each instance, runs `work`, and answers what each feed read of it. */
 async function Feeds(
-  instances: Instance[],
   work: (readers: Reader[]) => Promise<void>,
 ): Promise<Seen[][]> {
-  const readers = instances.map((instance) => new Reader(instance));
+  const readers = [undefined, NAMED].map((instance) => new Reader(instance));
   try {
     for (const reader of readers) {
       await reader.open();
@@ -217,9 +214,9 @@ describe("the change feed of an instance", () => {
   it("delivers the default instance and a named one their own inserts, updates and deletes, and none of the other's", async () => {
     let ownDefault: Seen[] = [];
     let ownNamed: Seen[] = [];
-    const [onDefault, onNamed] = await Feeds([undefined, NAMED], async () => {
-      ownDefault = (await Write(undefined)).events;
-      ownNamed = (await Write(NAMED)).events;
+    const [onDefault, onNamed] = await Feeds(async () => {
+      ownDefault = await Write(undefined);
+      ownNamed = await Write(NAMED);
     });
     expect(onDefault, "the default instance's feed").to.deep.equal(ownDefault);
     expect(onNamed, "the named instance's feed").to.deep.equal(ownNamed);
@@ -230,7 +227,7 @@ describe("the change feed of an instance", () => {
     const named = Table(NAMED);
     const fallback = Table(undefined);
     let expected: Seen[][] = [];
-    const seen = await Feeds([undefined, NAMED], async (readers) => {
+    const seen = await Feeds(async (readers) => {
       for (const reader of readers) {
         await reader.settle();
       }
@@ -258,7 +255,7 @@ describe("the change feed of an instance", () => {
     const fallback = Table(undefined);
     let expected: Seen[][] = [];
     try {
-      const seen = await Feeds([undefined, NAMED], async (readers) => {
+      const seen = await Feeds(async (readers) => {
         for (const reader of readers) {
           await reader.settle();
         }

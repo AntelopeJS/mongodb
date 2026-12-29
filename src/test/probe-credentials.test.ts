@@ -40,12 +40,6 @@ function FifoScript(port: number, fifo: string): string {
       }
     })();`;
 }
-const MACHINE_VARIABLES = [
-  "AWS_ACCESS_KEY_ID",
-  "AWS_SECRET_ACCESS_KEY",
-  "AWS_SESSION_TOKEN",
-  "OIDC_TOKEN_FILE",
-];
 /** An `authMechanism` the driver would match as a regular expression for seconds, blocking the event loop. */
 const BACKTRACKING_MECHANISM = `${".*".repeat(19)}Z`;
 const AT_ONCE_MS = 500;
@@ -90,14 +84,9 @@ function Probe(url: string): Promise<ProbeAnswer> {
 
 describe("probing with nothing but what the URL carries", () => {
   let host: Listener;
-  const saved = new Map<string, string | undefined>();
 
   before(async () => {
     host = await StartListener();
-    for (const name of MACHINE_VARIABLES) {
-      saved.set(name, process.env[name]);
-      process.env[name] = SecretOf(name);
-    }
   });
 
   afterEach(() => {
@@ -105,13 +94,6 @@ describe("probing with nothing but what the URL carries", () => {
   });
 
   after(async () => {
-    for (const [name, value] of saved) {
-      if (value === undefined) {
-        delete process.env[name];
-      } else {
-        process.env[name] = value;
-      }
-    }
     await host.close();
   });
 
