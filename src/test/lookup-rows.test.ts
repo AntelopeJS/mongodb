@@ -118,31 +118,32 @@ describe("a lookup over the rows its other stream answers", () => {
   });
 });
 
+const OTHER_INSTANCE = "lookup-rows-guest";
+const MEMBERS = 50;
+const byId = new Schema<{ posts: Post; users: User }>("lookup-by-id", {
+  posts: { fields: {}, indexes: {} },
+  users: { fields: {}, indexes: { rank: {}, handle: {} } },
+});
+const members = () => byId.instance(INSTANCE).table("posts").orderBy("_id");
+const people = (instance = INSTANCE) => byId.instance(instance).table("users");
+const handles = () => people().pluck("_id", "handle");
+const person = (position: number) => ({
+  _id: `u${position}`,
+  rank: position,
+  handle: `h${position}`,
+});
+const byKey = (left: { _id: string }, right: { _id: string }) =>
+  left._id < right._id ? -1 : left._id > right._id ? 1 : 0;
+
+async function planCacheLookups(): Promise<number> {
+  const database = await GetDatabase();
+  const status = await database.admin().serverStatus();
+  const hits: unknown = status.metrics.query.planCache.classic.hits;
+  const misses: unknown = status.metrics.query.planCache.classic.misses;
+  return Number(hits) + Number(misses);
+}
+
 describe("a lookup on the _id of the other stream", () => {
-  const OTHER_INSTANCE = "lookup-rows-guest";
-  const MEMBERS = 50;
-  const byId = new Schema<{ posts: Post; users: User }>("lookup-by-id", {
-    posts: { fields: {}, indexes: {} },
-    users: { fields: {}, indexes: { rank: {}, handle: {} } },
-  });
-  const members = () => byId.instance(INSTANCE).table("posts").orderBy("_id");
-  const people = (instance = INSTANCE) =>
-    byId.instance(instance).table("users");
-  const handles = () => people().pluck("_id", "handle");
-  const person = (position: number) => ({
-    _id: `u${position}`,
-    rank: position,
-    handle: `h${position}`,
-  });
-
-  const planCacheLookups = async () => {
-    const database = await GetDatabase();
-    const status = await database.admin().serverStatus();
-    const hits: unknown = status.metrics.query.planCache.classic.hits;
-    const misses: unknown = status.metrics.query.planCache.classic.misses;
-    return Number(hits) + Number(misses);
-  };
-
   before(async () => {
     await byId.createInstance(INSTANCE).run();
     await byId.createInstance(OTHER_INSTANCE).run();
@@ -179,11 +180,25 @@ describe("a lookup on the _id of the other stream", () => {
       .run();
 
     const start = await planCacheLookups();
-    await members().lookup(people(), "author", "_id").run();
+    const whole = await members().lookup(people(), "author", "_id").run();
     const afterWhole = await planCacheLookups();
-    await members().lookup(handles(), "author", "_id").run();
+    const plucked = await members().lookup(handles(), "author", "_id").run();
     const afterPlucked = await planCacheLookups();
 
+    expect(whole).to.deep.equal(
+      Array.from({ length: MEMBERS }, (_, at) => ({
+        _id: `p${at}`,
+        author: { ...person(at), _instance: INSTANCE },
+        _instance: INSTANCE,
+      })).sort(byKey),
+    );
+    expect(plucked).to.deep.equal(
+      Array.from({ length: MEMBERS }, (_, at) => ({
+        _id: `p${at}`,
+        author: { _id: `u${at}`, handle: `h${at}` },
+        _instance: INSTANCE,
+      })).sort(byKey),
+    );
     expect(afterWhole - start).to.be.below(MEMBERS / 2);
     expect(afterPlucked - afterWhole).to.be.below(MEMBERS / 2);
   });

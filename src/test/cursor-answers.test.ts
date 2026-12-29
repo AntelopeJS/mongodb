@@ -2,6 +2,8 @@ import { expect } from "chai";
 import type { Query } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
+import { useInstanceRows } from "./instance-hooks";
+
 interface Row {
   _id: string;
   n: number;
@@ -31,14 +33,7 @@ async function failure(query: Query<unknown>): Promise<string> {
 }
 
 describe("a cursor on a query that is not a plain stream", () => {
-  before(async () => {
-    await schema.createInstance(INSTANCE).run();
-    await rows().insert({ _id: "a", n: 1 }).run();
-  });
-
-  after(async () => {
-    await schema.destroyInstance(INSTANCE).run();
-  });
+  useInstanceRows(schema, INSTANCE, "rows", { _id: "a", n: 1 });
 
   it("yields the 0 that run() answers for a count or a sum of no row", async () => {
     const none = rows().filter((row) => row.key("n").gt(9));
@@ -80,5 +75,6 @@ describe("a cursor on a query that is not a plain stream", () => {
     expect(await rows().run()).to.deep.equal([
       { _id: "a", n: 1, _instance: INSTANCE },
     ]);
+    expect(await schema.listInstances().run()).to.deep.equal([INSTANCE]);
   });
 });

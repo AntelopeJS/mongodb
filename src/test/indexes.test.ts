@@ -13,7 +13,11 @@ import {
 import * as connection from "../connection";
 import { Schemas } from "../implementations/database/schema";
 import { SelectionQuery } from "../implementations/database/selection";
-import { collectionName, isString } from "../implementations/database/utils";
+import {
+  collectionName,
+  isDocument,
+  isString,
+} from "../implementations/database/utils";
 
 interface Person {
   _id: string;
@@ -93,11 +97,6 @@ async function peopleCollection(schemaId: string): Promise<Collection> {
   return connection.GetCollection(collectionName(schemaId, TABLE));
 }
 
-async function dropPeopleCollection(schemaId: string) {
-  const collection = await peopleCollection(schemaId);
-  await collection.drop().catch(() => undefined);
-}
-
 async function indexKeysByName(
   schemaId: string,
 ): Promise<Record<string, Document>> {
@@ -108,25 +107,21 @@ async function indexKeysByName(
   );
 }
 
-function isPlanNode(value: unknown): value is Document {
-  return value !== null && typeof value === "object";
-}
-
 function collectIndexNames(plan: Document, found: Set<string>) {
   for (const [key, value] of Object.entries<unknown>(plan)) {
     if (key === "indexName" && isString(value)) {
       found.add(value);
     } else if (key === "stage" && value === "SORT") {
       found.add(BLOCKING_SORT);
-    } else if (isPlanNode(value)) {
+    } else if (isDocument(value)) {
       collectIndexNames(value, found);
     }
   }
 }
 
 function collectWinningIndexes(explain: Document, found: Set<string>) {
-  for (const [key, value] of Object.entries(explain)) {
-    if (!isPlanNode(value)) {
+  for (const [key, value] of Object.entries<unknown>(explain)) {
+    if (!isDocument(value)) {
       continue;
     }
     if (key === "winningPlan") {
@@ -161,7 +156,6 @@ async function seedPeople(
   schemaId: string,
   schemaDefinition: SchemaDefinition,
 ): Promise<Schema<PeopleTables>> {
-  await dropPeopleCollection(schemaId);
   const seeded = new Schema<PeopleTables>(schemaId, schemaDefinition);
   await seeded.instance(TENANT).table(TABLE).insert(people(TENANT)).run();
   await seeded
@@ -206,7 +200,6 @@ describe("instance-prefixed indexes: index synchronization", () => {
   });
 
   it("adds the single-field instance index to tables with and without declared indexes", async () => {
-    await dropPeopleCollection(UNINDEXED_SCHEMA_ID);
     const unindexed: SchemaDefinition = {
       [TABLE]: { fields: {}, indexes: {} },
     };
@@ -238,8 +231,6 @@ describe("instance-prefixed indexes: index synchronization", () => {
   });
 
   it("tolerates concurrent initializations of the same collection", async () => {
-    await dropPeopleCollection(CONCURRENT_SCHEMA_ID);
-
     await Promise.all(
       Array.from({ length: CONCURRENT_INITIALIZATIONS }, () =>
         connection.InitializeSchema(CONCURRENT_SCHEMA_ID, definition),
@@ -263,7 +254,6 @@ describe("instance-prefixed indexes: index synchronization", () => {
   });
 
   it("leaves legacy unprefixed and instance indexes in place", async () => {
-    await dropPeopleCollection(LEGACY_SCHEMA_ID);
     const collection = await peopleCollection(LEGACY_SCHEMA_ID);
     await collection.createIndex(["email"], { name: "email" });
     await collection.createIndex(["_instance"], { name: INSTANCE_INDEX });
@@ -281,7 +271,6 @@ describe("instance-prefixed indexes: index synchronization", () => {
   });
 
   it("keeps one physical index when two declared indexes share their fields", async () => {
-    await dropPeopleCollection(SHARED_FIELDS_SCHEMA_ID);
     const sharedFields: SchemaDefinition = {
       [TABLE]: {
         fields: {},

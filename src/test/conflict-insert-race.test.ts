@@ -87,10 +87,7 @@ describe("insert with conflict: concurrent writers", () => {
         { conflict: "update" },
       )
       .run()
-      .then(
-        () => undefined,
-        (reason: unknown) => reason,
-      );
+      .catch((reason: unknown) => reason);
 
     expect(IsDuplicateKeyError(error)).to.equal(true);
     expect((await storedRows(ids)).map((row) => row._id)).to.have.members(

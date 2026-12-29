@@ -2,10 +2,8 @@ import sinon from "sinon";
 import { expect } from "chai";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import type { CommandStartedEvent } from "mongodb";
 import { Logging } from "@antelopejs/interface-core/logging";
 import { IsDuplicateKeyError } from "@antelopejs/interface-database";
-import { GetClient } from "@antelopejs/interface-mongodb";
 import {
   CROSS_INSTANCE,
   Schema,
@@ -16,6 +14,7 @@ import * as connection from "../connection";
 import { start, stop } from "../index";
 import { Schemas } from "../implementations/database/schema";
 import { collectionName } from "../implementations/database/utils";
+import { StartedCommands } from "./command-events";
 
 interface Account {
   _id: string;
@@ -70,25 +69,15 @@ async function commandsOn(
   collection: string,
   work: () => Promise<void>,
 ): Promise<string[]> {
-  const reads: string[] = [];
-  const onCommand = (event: CommandStartedEvent) => {
-    const isIndexListing =
-      event.command.pipeline?.[0]?.$listCatalog !== undefined;
-    if (
-      Object.hasOwn(event.command, event.commandName) &&
-      event.command[event.commandName] === collection &&
-      !isIndexListing
+  const events = await StartedCommands(work);
+  return events
+    .filter(
+      (event) =>
+        Object.hasOwn(event.command, event.commandName) &&
+        event.command[event.commandName] === collection &&
+        event.command.pipeline?.[0]?.$listCatalog === undefined,
     )
-      reads.push(event.commandName);
-  };
-  const client = await GetClient();
-  client.on("commandStarted", onCommand);
-  try {
-    await work();
-  } finally {
-    client.off("commandStarted", onCommand);
-  }
-  return reads;
+    .map((event) => event.commandName);
 }
 
 async function accountsWith(

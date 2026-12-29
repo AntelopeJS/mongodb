@@ -7,11 +7,9 @@ import {
   Profile,
   SampleRows,
 } from "@antelopejs/interface-database-catalog";
-import type { CommandStartedEvent } from "mongodb";
-
 import { GetOptions, type Options, SetOptions } from "../config";
-import { GetDatabase } from "../connection";
 import { SetMeasureTimeoutForTests } from "../implementations/catalog/measures";
+import { StartedCommands } from "../test/command-events";
 import { CLIENT_DATABASE, WRITER_USER } from "./fixture";
 
 const KEYED = [
@@ -41,9 +39,9 @@ const ID_END_READ = /^\[\{"\$sort":\{"_id":(-?1)\}\}/;
 
 /** Each read of an end of an `_id` index and of a row estimate that `work` sends, in name order. */
 async function FactReads<T>(work: () => PromiseLike<T>): Promise<string[]> {
-  const { client } = await GetDatabase();
+  const events = await StartedCommands(work);
   const reads: string[] = [];
-  const listener = ({ command }: CommandStartedEvent) => {
+  for (const { command } of events) {
     const pipeline: unknown = command.pipeline;
     const end = ID_END_READ.exec(JSON.stringify(pipeline ?? []));
     if (end) {
@@ -51,14 +49,8 @@ async function FactReads<T>(work: () => PromiseLike<T>): Promise<string[]> {
     } else if (command.count) {
       reads.push(`${command.count} estimate`);
     }
-  };
-  client.on("commandStarted", listener);
-  try {
-    await work();
-    return reads.sort();
-  } finally {
-    client.off("commandStarted", listener);
   }
+  return reads.sort();
 }
 
 describe("the relations an external MongoDB catalog lists and describes", () => {
@@ -142,7 +134,12 @@ describe("the relations an external MongoDB catalog lists and describes", () => 
     expect(products.columns[0].hasDefault).to.equal(false);
     const tags = customers.columns.find((column) => column.name === "tags");
     expect(tags?.accepts[0].declared).to.equal("string[]");
-    expect(tags?.readOnly).to.be.a("string");
+    expect(tags?.readOnly).to.be.a("string").and.not.equal("");
+    const address = customers.columns.find(
+      (column) => column.name === "address",
+    );
+    expect(address?.accepts[0].declared).to.equal("object");
+    expect(address?.readOnly).to.be.a("string").and.not.equal("");
   });
 });
 

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
+import { useInstanceRows } from "./instance-hooks";
+
 const SCHEMA_ID = "date-arithmetic";
 const INSTANCE = "one";
 const BORN_AT = 5000;
@@ -25,15 +27,10 @@ function Rows() {
 }
 
 describe("add and sub on a date", () => {
-  before(async () => {
-    await schema.createInstance(INSTANCE).run();
-    await Rows()
-      .insert({ _id: "ada", age: AGE, bornAt: new Date(BORN_AT) })
-      .run();
-  });
-
-  after(async () => {
-    await schema.destroyInstance(INSTANCE).run();
+  useInstanceRows(schema, INSTANCE, "rows", {
+    _id: "ada",
+    age: AGE,
+    bornAt: new Date(BORN_AT),
   });
 
   it("add and sub read a number as seconds on a date", async () => {

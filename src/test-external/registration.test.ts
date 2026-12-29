@@ -1,7 +1,7 @@
 import sinon from "sinon";
 import { expect } from "chai";
 import { randomUUID } from "node:crypto";
-import type { CommandStartedEvent, Document, MongoClient } from "mongodb";
+import type { Document, MongoClient } from "mongodb";
 import { Logging } from "@antelopejs/interface-core/logging";
 import {
   CROSS_INSTANCE,
@@ -12,35 +12,15 @@ import {
 import { GetOptions, SetOptions } from "../config";
 import { GetDatabase } from "../connection";
 import { Schemas } from "../implementations/database/schema";
-import { AdminClient, CLIENT_DATABASE, WRITER_USER } from "./fixture";
+import { StartedCommands } from "../test/command-events";
+import { AssertReadOnlyCommands } from "./erp";
+import { AdminClient, CLIENT_DATABASE } from "./fixture";
 
-const STRUCTURE_COMMANDS = [
-  "create",
-  "collMod",
-  "createIndexes",
-  "dropIndexes",
-  "drop",
-];
-const WRITE_OPERATIONS = ["insert", "update", "remove"];
 const FACT_COMMANDS = ["listIndexes", "aggregate"];
 const FACT_READS = 4;
 const READ_DELAY_MS = 200;
 const INTERNAL_ERROR = 8000;
 const STATEMENT_TIMEOUT_MS = 20_000;
-
-const FIXTURE_COLLECTIONS = [
-  "customers",
-  "products",
-  "orders",
-  "invoices",
-  "order_lines",
-  "suppliers",
-  "mixed_ids",
-  "legacy_pairs",
-  "big_customers",
-  "metrics",
-  "audit",
-];
 
 const registered: string[] = [];
 
@@ -109,7 +89,13 @@ function Logged(stub: sinon.SinonStub): string {
   return stub.args.map((call) => call.join(" ")).join("\n");
 }
 
-async function Structure(admin: MongoClient): Promise<Document[]> {
+interface CollectionStructure {
+  name: string;
+  options: Document | undefined;
+  indexes: Document[];
+}
+
+async function Structure(admin: MongoClient): Promise<CollectionStructure[]> {
   const db = admin.db(CLIENT_DATABASE);
   const collections = await db
     .listCollections({}, { nameOnly: false })
@@ -230,24 +216,12 @@ describe("registration of an external schema", () => {
 
   it("registers every fixture collection with reads only, and changes no option or index", async () => {
     const before = await Structure(admin);
-    const definition: SchemaDefinition = {};
-    for (const collection of FIXTURE_COLLECTIONS) {
-      definition[collection] = { fields: {}, indexes: {} };
-    }
+    const definition: SchemaDefinition = Object.fromEntries(
+      before.map(({ name }) => [name, { fields: {}, indexes: {} }]),
+    );
     const schema = Register(definition);
     await Count(schema, "customers");
-    const entries = await admin
-      .db(CLIENT_DATABASE)
-      .collection("system.profile")
-      .find({ user: `${WRITER_USER}@${CLIENT_DATABASE}` })
-      .toArray();
-    const offending = entries.filter(
-      (entry) =>
-        WRITE_OPERATIONS.some((operation) => operation === entry.op) ||
-        STRUCTURE_COMMANDS.some((name) => entry.command?.[name] !== undefined),
-    );
-    expect(entries.length).to.be.greaterThan(0);
-    expect(offending).to.deep.equal([]);
+    await AssertReadOnlyCommands(admin);
     expect(await Structure(admin)).to.deep.equal(before);
   });
 });
@@ -259,46 +233,42 @@ describe("what the registration of an external schema sends", () => {
 
   it("lists the collections of a schema in one command, not one per table", async () => {
     const tables = ["customers", "products", "orders"];
-    const { client } = await GetDatabase();
-    const filters: unknown[] = [];
-    const started = (event: CommandStartedEvent) => {
-      if (event.commandName === "listCollections") {
-        filters.push(event.command.filter);
-      }
-    };
-    client.on("commandStarted", started);
-    try {
+    const events = await StartedCommands(async () => {
       const schema = Register(
         Object.fromEntries(
           tables.map((table) => [table, { fields: {}, indexes: {} }]),
         ),
       );
       await Count(schema, "customers");
-    } finally {
-      client.off("commandStarted", started);
+    });
+    const filters: unknown[] = [];
+    for (const event of events) {
+      if (event.commandName === "listCollections") {
+        filters.push(event.command.filter);
+      }
     }
     expect(filters).to.deep.equal([{ name: { $in: tables } }]);
   });
 
   it("sends statementTimeoutMs with every read of a collection", async () => {
     const configured = { ...GetOptions() };
-    const { client } = await GetDatabase();
-    const limits: unknown[] = [];
-    const started = (event: CommandStartedEvent) => {
-      if (event.commandName === "aggregate") {
-        limits.push(event.command.maxTimeMS);
-      }
-    };
     SetOptions({ ...configured, statementTimeoutMs: STATEMENT_TIMEOUT_MS });
-    client.on("commandStarted", started);
     try {
-      const schema = Register({ big_customers: { fields: {}, indexes: {} } });
-      await schema.waitForIndexes().run();
+      const events = await StartedCommands(() =>
+        Register({ big_customers: { fields: {}, indexes: {} } })
+          .waitForIndexes()
+          .run(),
+      );
+      const limits: unknown[] = [];
+      for (const event of events) {
+        if (event.commandName === "aggregate") {
+          limits.push(event.command.maxTimeMS);
+        }
+      }
+      expect(new Set(limits)).to.deep.equal(new Set([STATEMENT_TIMEOUT_MS]));
     } finally {
-      client.off("commandStarted", started);
       SetOptions(configured);
     }
-    expect(new Set(limits)).to.deep.equal(new Set([STATEMENT_TIMEOUT_MS]));
   });
 });
 

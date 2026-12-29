@@ -6,9 +6,8 @@ import { expect } from "chai";
 import { probe } from "../probe";
 import { SCRAM_ITERATION_LIMIT } from "../probe-scram";
 import { StartScramServer } from "./probe-scram-server";
-import { StartListener } from "./probe-servers";
+import { ProbeUrl, StartListener } from "./probe-servers";
 
-const TIMEOUT_MS = 1000;
 const AT_ONCE_MS = 500;
 const IN_FLIGHT_MS = 30_000;
 /** Enough iterations to freeze the event loop for seconds if the client derived them. */
@@ -40,11 +39,9 @@ async function Derive(iterations: number): Promise<ArrayBuffer> {
 async function ProbeAsking(iterations: number): Promise<ProbeAnswer> {
   const server = await StartScramServer(iterations);
   try {
-    return await probe({
-      url: `mongodb://user:secret@127.0.0.1:${server.port}/shop`,
-      timeoutMs: TIMEOUT_MS,
-      signal: new AbortController().signal,
-    });
+    return await ProbeUrl(
+      `mongodb://user:secret@127.0.0.1:${server.port}/shop`,
+    );
   } finally {
     await server.close();
   }

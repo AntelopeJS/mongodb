@@ -2,8 +2,12 @@ import { randomBytes } from "node:crypto";
 import diagnosticsChannel from "node:diagnostics_channel";
 import net from "node:net";
 
-import { isDocument, isString } from "../implementations/database/utils";
+import type { ProbeAnswer } from "@antelopejs/interface-database-catalog";
 
+import { isDocument, isString } from "../implementations/database/utils";
+import { probe } from "../probe";
+
+const DEFAULT_PROBE_TIMEOUT_MS = 1000;
 const SETTLE_POLL_MS = 20;
 
 /**
@@ -16,6 +20,14 @@ export const LAUNCH_TIMEOUT_MS = 120_000;
 const CLOSE_SETTLE_MS = 1000;
 
 const RUN_SECRET = randomBytes(6).toString("hex");
+
+/** Probes `url` with a fresh abort signal that never fires. */
+export function ProbeUrl(
+  url: string,
+  timeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
+): Promise<ProbeAnswer> {
+  return probe({ url, timeoutMs, signal: new AbortController().signal });
+}
 
 /** A throwaway password for `name`, random for each test run. */
 export function SecretOf(name: string): string {

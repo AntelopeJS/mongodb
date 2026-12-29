@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { BSON, type Document, type MongoClient, ObjectId } from "mongodb";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
-import { type ErpTables, RegisterErp } from "./erp";
+import { type ErpTables, Refusal, RegisterErp } from "./erp";
 import { AdminClient, CLIENT_DATABASE } from "./fixture";
 
 let erp: Schema<ErpTables>;
@@ -17,14 +17,6 @@ function Stored(collection: string, id: string): Promise<Document | null> {
     .db(CLIENT_DATABASE)
     .collection(collection)
     .findOne({ _id: new ObjectId(id) });
-}
-
-/** The message of the error `work` rejects with, or the answer it gave instead. */
-function Refusal(work: PromiseLike<unknown>): PromiseLike<string> {
-  return work.then(
-    (answer) => `answered ${JSON.stringify(answer)}`,
-    (error: unknown) => String(error),
-  );
 }
 
 describe("the numbers and the keys an external insert takes", () => {
@@ -70,20 +62,20 @@ describe("the numbers and the keys an external insert takes", () => {
       '{"$numberLong":"9223372036854775807"}',
     );
 
-    const error = await Refusal(
+    const error = await Refusal(() =>
       Table("customers")
         .insert({ email: "past@example.com", points: "9223372036854775808" })
         .run(),
     );
-    expect(error).to.contain("'points'");
+    expect(error.message).to.contain("'points'");
   });
 
   it("refuses a decimal text no Decimal128 holds, naming its field", async () => {
     for (const total of ["1".repeat(40), "1E+7000"]) {
-      const error = await Refusal(
+      const error = await Refusal(() =>
         Table("orders").insert({ status: "draft", total }).run(),
       );
-      expect(error).to.contain("'total'");
+      expect(error.message).to.contain("'total'");
     }
   });
 
@@ -98,9 +90,9 @@ describe("the numbers and the keys an external insert takes", () => {
     await invoices.deleteOne({ _id: wrapped });
     expect(row ?? null).to.equal(null);
 
-    const error = await Refusal(
+    const error = await Refusal(() =>
       Table("invoices").insert({ _id: key, orderRef: "mine" }).run(),
     );
-    expect(error).to.contain("'_id'");
+    expect(error.message).to.contain("'_id'");
   });
 });

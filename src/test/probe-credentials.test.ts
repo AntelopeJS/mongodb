@@ -5,12 +5,15 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
-import type { ProbeAnswer } from "@antelopejs/interface-database-catalog";
 import { expect } from "chai";
 import sinon from "sinon";
 
-import { probe } from "../probe";
-import { type Listener, SecretOf, StartListener } from "./probe-servers";
+import {
+  type Listener,
+  ProbeUrl,
+  SecretOf,
+  StartListener,
+} from "./probe-servers";
 
 const run = promisify(execFile);
 const TIMEOUT_MS = 1000;
@@ -74,14 +77,6 @@ const MACHINE_TXT_RECORDS = [
   `tlsCertificateKeyFile=${KEY_FILE}`,
 ];
 
-function Probe(url: string): Promise<ProbeAnswer> {
-  return probe({
-    url,
-    timeoutMs: TIMEOUT_MS,
-    signal: new AbortController().signal,
-  });
-}
-
 describe("probing with nothing but what the URL carries", () => {
   let host: Listener;
 
@@ -100,7 +95,7 @@ describe("probing with nothing but what the URL carries", () => {
   for (const [account, options, named] of MACHINE_OPTIONS) {
     it(`refuses ${options} before connecting`, async () => {
       const acceptedBefore = host.accepted();
-      const answer = await Probe(
+      const answer = await ProbeUrl(
         `mongodb://${account}127.0.0.1:${host.port}/shop?${options}`,
       );
       expect(answer).to.include({ outcome: "refused", refusal: "other" });
@@ -117,7 +112,7 @@ describe("probing with nothing but what the URL carries", () => {
   ]) {
     it(`refuses an authMechanism that is no mechanism's name at once, before the client parses it (key ${JSON.stringify(key)})`, async () => {
       const started = performance.now();
-      const answer = await Probe(
+      const answer = await ProbeUrl(
         `mongodb://${ACCOUNT}127.0.0.1:${host.port}/shop?${key}=${BACKTRACKING_MECHANISM}`,
       );
       expect(performance.now() - started).to.be.lessThan(AT_ONCE_MS);
@@ -164,7 +159,7 @@ describe("probing with nothing but what the URL carries", () => {
         .withArgs(sinon.match.string, "TXT")
         .resolves([[record]]);
       const acceptedBefore = host.accepted();
-      const answer = await Probe(`mongodb+srv://${ACCOUNT}${SRV_HOST}/shop`);
+      const answer = await ProbeUrl(`mongodb+srv://${ACCOUNT}${SRV_HOST}/shop`);
       expect(answer).to.include({ outcome: "unreachable" });
       expect(answer)
         .to.have.property("message")

@@ -1,9 +1,9 @@
 import { expect } from "chai";
-import type { CommandStartedEvent } from "mongodb";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { GetCollection, GetDatabase } from "../connection";
+import { GetCollection } from "../connection";
 import { collectionName } from "../implementations/database/utils";
+import { StartedCommands } from "./command-events";
 
 interface Task {
   _id: string;
@@ -50,24 +50,13 @@ async function busyTurns(read: () => Promise<void>): Promise<number> {
 
 /** How many times `read` goes back to the server for more rows. */
 async function furtherTrips(read: () => Promise<void>): Promise<number> {
-  const { client } = await GetDatabase();
-  let trips = 0;
-  const count = (event: CommandStartedEvent) => {
-    trips += event.commandName === "getMore" ? 1 : 0;
-  };
-  client.on("commandStarted", count);
-  try {
-    await read();
-  } finally {
-    client.off("commandStarted", count);
-  }
-  return trips;
+  const events = await StartedCommands(read);
+  return events.filter((event) => event.commandName === "getMore").length;
 }
 
 describe("a read of many rows", () => {
   before(async () => {
     await schema.createInstance(INSTANCE).run();
-    await tasks().count().run();
     const stored = await GetCollection(collectionName(SCHEMA_ID, "tasks"));
     await stored.insertMany(
       Array.from({ length: ROWS }, (_, position) => ({

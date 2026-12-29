@@ -16,8 +16,6 @@ import {
  */
 export const CLIENT_DATABASE = "antelopejs_external";
 
-const READER_USER = "erp_reader";
-
 export const WRITER_USER = "erp_writer";
 
 export const ACCOUNT_PASSWORD = "erp-password";
@@ -55,7 +53,6 @@ const CUSTOMERS_START = Date.UTC(2024, 0, 1);
 const ORDERS_START = Date.UTC(2025, 0, 1);
 const STRING_CUSTOMER_EVERY = 47;
 const LONG_BEYOND_DOUBLE = "9007199254740993";
-const CAPPED_SIZE = 1 << 20;
 const ARRAY_PRICED = 11;
 const UNASSIGNED_EVERY = 997;
 const UNASSIGNED_AT = 500;
@@ -94,7 +91,6 @@ function Customer(index: number): Document {
     createdAt: new Date(CUSTOMERS_START + index * 5 * HOUR_MS),
     address: {
       city: CITIES[index % CITIES.length],
-      zip: String(75000 + (index % 20)),
     },
     tags: index % 3 ? ["vip", "b2b"].slice(0, 1 + (index % 2)) : [],
     ref:
@@ -162,13 +158,6 @@ function Range<T>(count: number, make: (index: number) => T): T[] {
 
 const MIXED_IDS: readonly Document[] = [
   { _id: 1, v: "int" },
-  { _id: Long.fromNumber(2), v: "long" },
-  { _id: 3.5, v: "double" },
-  { _id: "abc", v: "string" },
-  { _id: new ObjectId("65f000000000000000000001"), v: "oid" },
-  { _id: "65f000000000000000000001", v: "string that looks like the oid" },
-  { _id: { a: 1, b: 2 }, v: "object" },
-  { _id: new UUID("0b7c6d1e-3f4a-4b5c-8d9e-0f1a2b3c4d5e"), v: "uuid" },
   { _id: new Date(Date.UTC(2025, 0, 1)), v: "date" },
 ];
 
@@ -211,15 +200,12 @@ async function SeedCollections(db: Db) {
     Range<Document>(INVOICE_COUNT, (index) => ({
       _id: 100000 + index,
       orderRef: OrderId(index).toHexString(),
-      amount: OrderTotal(index),
-      issuedOn: OrderedAt(index),
     })),
   );
   await db.collection("order_lines").insertMany(
     Range<Document>(ORDER_LINE_COUNT, (index) => ({
       _id: { order: OrderId(index), line: 1 },
       sku: ProductId(index % PRODUCT_COUNT),
-      qty: 1 + (index % 5),
     })),
   );
 }
@@ -231,14 +217,12 @@ async function SeedSpecialCollections(db: Db) {
       _id: SupplierId(index),
       name: `Supplier ${index}`,
       country: COUNTRIES[index % COUNTRIES.length],
-      rating: index % 5,
     })),
   );
   await db.collection("mixed_ids").insertMany([...MIXED_IDS]);
   await db.collection<Document>("legacy_pairs").insertMany(
     Range<Document>(10, (index) => ({
       _id: { "1": index, "0": "a" },
-      v: index,
     })),
   );
   await db.createCollection("big_customers", {
@@ -253,13 +237,6 @@ async function SeedSpecialCollections(db: Db) {
       at: new Date(ORDERS_START + index * 60_000),
       sensor: `s${index % 3}`,
       value: index,
-    })),
-  );
-  await db.createCollection("audit", { capped: true, size: CAPPED_SIZE });
-  await db.collection("audit").insertMany(
-    Range(500, (index) => ({
-      at: new Date(ORDERS_START + index * 1000),
-      msg: `m${index}`,
     })),
   );
 }
@@ -279,13 +256,13 @@ export const TALLIES = {
  * How many documents hold each `ranks` label: 27 values, so the 26th, `r26`, counted 6 times,
  * folds into `other` and the 27th is not read.
  */
-export function RankRows(rank: number): number {
+function RankRows(rank: number): number {
   return rank <= 24 ? 10 : rank === 25 ? 7 : 6;
 }
 
-export const RANK_COUNT = 27;
+const RANK_COUNT = 27;
 
-export function RankLabel(rank: number): string {
+function RankLabel(rank: number): string {
   return `r${String(rank).padStart(2, "0")}`;
 }
 
@@ -362,11 +339,6 @@ async function CreateAccounts(db: Db) {
     roles: [{ role: "read", db: CLIENT_DATABASE }],
   });
   await db.command({
-    createUser: READER_USER,
-    pwd: ACCOUNT_PASSWORD,
-    roles: [{ role: "read", db: CLIENT_DATABASE }],
-  });
-  await db.command({
     createUser: WRITER_USER,
     pwd: ACCOUNT_PASSWORD,
     roles: [{ role: WRITER_ROLE, db: CLIENT_DATABASE }],
@@ -374,14 +346,13 @@ async function CreateAccounts(db: Db) {
 }
 
 /**
- * Builds the client database as its owner would, with a reader and a writer account, and turns
+ * Builds the client database as its owner would, with a writer account, and turns
  * on the profiler so a suite can prove which commands the module sent.
  */
 export async function SeedClientDatabase(adminUrl: string) {
   const client = await MongoClient.connect(adminUrl);
   try {
     const db = client.db(CLIENT_DATABASE);
-    await db.dropDatabase();
     await SeedCollections(db);
     await SeedSpecialCollections(db);
     await SeedEvents(db);

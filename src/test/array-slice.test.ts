@@ -1,6 +1,8 @@
 import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
+import { useInstanceRows } from "./instance-hooks";
+
 interface Row {
   _id: string;
   list: number[];
@@ -17,17 +19,11 @@ const schema = new Schema<{ rows: Row }>("array-slice", {
 const row = () => schema.instance(INSTANCE).table("rows").get("a");
 
 describe("slice of an array value", () => {
-  before(async () => {
-    await schema.createInstance(INSTANCE).run();
-    await schema
-      .instance(INSTANCE)
-      .table("rows")
-      .insert({ _id: "a", list: [1, 2, 3], none: [], end: 1 })
-      .run();
-  });
-
-  after(async () => {
-    await schema.destroyInstance(INSTANCE).run();
+  useInstanceRows(schema, INSTANCE, "rows", {
+    _id: "a",
+    list: [1, 2, 3],
+    none: [],
+    end: 1,
   });
 
   it("answers no element when the end is not past the start", async () => {
