@@ -6,7 +6,7 @@ export const REDUCTIONS = ["count", "sum", "avg", "min", "max", "distinct"] as c
 
 export type Reduction = (typeof REDUCTIONS)[number];
 
-export type Direction = "asc" | "desc";
+type Direction = "asc" | "desc";
 
 /** A `filter` on `n`: keep the rows whose `n` compares to `threshold`. */
 export interface Filter {
@@ -68,7 +68,7 @@ function reduce(reduction: Reduction, rows: Row[]): Answer {
 }
 
 /** The answer of one field over the rows of one group. */
-export function answer(field: Field, group: Row[]): Answer {
+function answer(field: Field, group: Row[]): Answer {
   switch (field.kind) {
     case "reduce":
       return reduce(field.reduction, group);

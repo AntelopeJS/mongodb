@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { IsDuplicateKeyError } from "@antelopejs/interface-database";
 
-import { type Event, FOREIGN, OWN, type Store } from "./fake-collection";
+import { FOREIGN, OWN, type Store } from "./fake-collection";
 
 const IDS = ["a", "b", "c"] as const;
 const MAX_WRITER_OPERATIONS = 5;
@@ -79,17 +79,8 @@ export function describeError(error: Error): Pick<Outcome, "error" | "detail"> {
   };
 }
 
-function lastIndex(events: Event[], matches: (event: Event) => boolean): number {
-  for (let at = events.length - 1; at >= 0; at -= 1) {
-    if (matches(events[at])) {
-      return at;
-    }
-  }
-  return -1;
-}
-
 function foreignHeld(run: Run, id: string): boolean {
-  return run.store.find(id)?._instance === FOREIGN;
+  return run.store.match({ _id: id })?._instance === FOREIGN;
 }
 
 function refusals(run: Run): string[] {
@@ -109,7 +100,7 @@ function refusals(run: Run): string[] {
 }
 
 /** A rule returns what it saw break, one line each, or nothing. */
-export type Rule = (run: Run) => string[];
+type Rule = (run: Run) => string[];
 
 export const RULES = {
   WriterSettles: (run) =>
@@ -122,7 +113,7 @@ export const RULES = {
       if (event.kind !== "foreign") {
         return [];
       }
-      const row = run.store.find(event.id);
+      const row = run.store.match({ _id: event.id });
       const kept = JSON.stringify(row) === JSON.stringify({ _id: event.id, _instance: FOREIGN, foreign: true });
       return kept ? [] : [`the row the other instance inserted under ${event.id} is now ${JSON.stringify(row)}`];
     }),
@@ -152,12 +143,14 @@ export const RULES = {
       .flatMap((outcome) =>
         outcome.ids.flatMap((id) => {
           const events = run.store.events;
-          const applied = lastIndex(events, (e) => e.kind === "apply" && e.writer === outcome.writer && e.id === id);
+          const applied = events.findLastIndex(
+            (e) => e.kind === "apply" && e.writer === outcome.writer && e.id === id,
+          );
           if (applied === -1) {
             return [`${outcome.writer} resolved without writing ${id}`];
           }
-          const removed = lastIndex(events, (e) => e.kind === "remove" && e.id === id);
-          const row = run.store.find(id, OWN);
+          const removed = events.findLastIndex((e) => e.kind === "remove" && e.id === id);
+          const row = run.store.match({ _id: id, _instance: OWN });
           if (removed > applied) {
             return [];
           }

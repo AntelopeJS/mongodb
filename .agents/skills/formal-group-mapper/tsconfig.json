@@ -5,11 +5,9 @@
     "types": ["node"],
     "module": "nodenext",
     "moduleResolution": "nodenext",
-    "allowJs": true,
     "checkJs": true,
     "declaration": false,
-    "sourceMap": false,
-    "incremental": false
+    "sourceMap": false
   },
   "include": ["*.ts", "*.mjs", "../../../src/driver-connection.d.ts"]
 }

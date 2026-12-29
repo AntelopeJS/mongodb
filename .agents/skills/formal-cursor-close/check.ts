@@ -63,7 +63,7 @@ async function runScenario(schedule: Schedule, scenario: Scenario): Promise<Run>
   const calls: Call[] = [];
   const stages = readStages(scenario);
   StartSchemaInitialization(SCHEMA, () => schedule.step());
-  const consumer = (async () => {
+  void (async () => {
     for (let read = 1; read <= scenario.reads && !server.closeCalled; read += 1) {
       const call: Call = { name: `read ${read}`, state: "waiting" };
       calls.push(call);
@@ -75,7 +75,7 @@ async function runScenario(schedule: Schedule, scenario: Scenario): Promise<Run>
       }
     }
   })();
-  const closer = (async () => {
+  void (async () => {
     for (let close = 1; close <= scenario.closes; close += 1) {
       const call: Call = { name: `close ${close}`, state: "waiting" };
       calls.push(call);
@@ -85,15 +85,12 @@ async function runScenario(schedule: Schedule, scenario: Scenario): Promise<Run>
       await settle(call, CloseCursor(request));
     }
   })();
-  const events = (async () => {
+  void (async () => {
     for (let event = 0; event < (scenario.kind === "changes" ? scenario.items : 0); event += 1) {
       await schedule.step();
       server.event();
     }
   })();
-  void consumer;
-  void closer;
-  void events;
   await schedule.drain();
   return { scenario, server, calls };
 }

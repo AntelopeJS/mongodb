@@ -39,7 +39,7 @@ A line that names a changed rule matches `^(?:BROKEN|HOLDS) +(\w+)`, and a recor
 
 ## When to run it
 
-Run `--full` when a change touches a file under "Coverage record" or this folder. CI runs the CI bounds on every push, through `formal-checks` in `.github/workflows/ci.yml`.
+Run `--full` when a change touches a file under "Coverage record" or this folder. CI runs the CI bounds through `formal-checks` in `.github/workflows/ci.yml` when a pull request touches its watched paths or this folder, and on full-tier, merge-queue, main-push and scheduled runs.
 
 ## The rules
 
@@ -53,11 +53,9 @@ The contract covers a receiver that is a date, a number, a string or a list, wit
 
 A finding is judged by its rule name alone, so a finding that gets worse in the same rule stays green. The two rules that hold bound F1: a valid combination that starts failing breaks `NeverFailsPipeline`.
 
-## Findings at 5a4e815
+## Findings
 
 **F1, a combination outside the contract fails the whole pipeline (`OutsideContractNeverFailsPipeline`).** Under the CI bounds 648 of the 1,200 cases are outside the contract and fail. MongoDB raises an error on the first row, so a query that maps one ill-typed row returns nothing. The failing combinations: `add` on a date, number or string receiver with an operand of another type (`$multiply only supports numeric types, not date`, `$concat only supports strings, not array`, `$add only supports numeric or date types, not string`), `add` on a list with an operand of another type, and `sub` on a string, list or number receiver, or on a date receiver with a string or list operand (`can't $subtract int from string`, `$multiply only supports numeric types, not array`). A null receiver fails only for `sub` with a string or a list operand. The types of `ValueProxy` reject these calls at compile time, so a typed caller never sends them. Whether an untyped caller, such as a query a user composes at run time, should get null or a typed error is the owner's call.
-
-Neither finding is filed as an issue yet.
 
 ## Real bug or modeling error
 
@@ -74,12 +72,12 @@ The check runs the translation on a real mongod, so the server answers are real;
 
 | Part of the check | Code |
 | --- | --- |
-| add | `stage_add`, `addNumber` and `addByReceiver` (implementations/database/expression.ts:222-262) |
-| sub | `stage_sub` (implementations/database/expression.ts:265-293) |
-| seconds and receivers | `IsDate` and `SecondsOnDate` (implementations/database/date-operands.ts), `CondenseValue` (implementations/database/expression.ts:73-96) |
+| add | `stage_add`, `addNumber` and `addByReceiver` (implementations/database/expression.ts) |
+| sub | `stage_sub` (implementations/database/expression.ts) |
+| seconds and receivers | `IsDate` and `SecondsOnDate` (implementations/database/date-operands.ts), `CondenseValue` (implementations/database/expression.ts) |
 | query | `RunQuery` (implementations/database/query.ts) over a real mongod |
 
-The sync commit is `5a4e815` on AntelopeJS/mongodb `next`.
+The sync commit is `51db683` on AntelopeJS/mongodb `main`.
 
 ## Bounds and what is left out
 
