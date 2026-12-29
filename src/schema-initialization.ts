@@ -24,7 +24,6 @@ const RETRY_BACKOFF_FACTOR = 2;
 const DRAIN_GRACE_PERIOD_MS = 2_000;
 
 const incompleteTasks = new Map<string, InitializationTask>();
-const runningAttempts = new Set<Promise<void>>();
 const latestAttempts = new Map<string, Promise<void>>();
 let isAcceptingInitializations = false;
 
@@ -139,8 +138,8 @@ export async function DrainSchemaInitializations(): Promise<void> {
 }
 
 async function settleRunningAttempts(): Promise<void> {
-  while (runningAttempts.size) {
-    await Promise.all(runningAttempts);
+  while (latestAttempts.size) {
+    await Promise.all(latestAttempts.values());
   }
 }
 
@@ -148,13 +147,9 @@ function isCurrentTask(task: InitializationTask): boolean {
   return incompleteTasks.get(task.schemaId) === task;
 }
 
-function clearRetry(task: InitializationTask): void {
+function haltTask(task: InitializationTask): void {
   clearTimeout(task.retryTimer);
   task.retryTimer = undefined;
-}
-
-function haltTask(task: InitializationTask): void {
-  clearRetry(task);
   task.runningAttempt?.abort();
   refuseQueries(task, "halted", "its initialization was halted");
 }
@@ -175,7 +170,9 @@ function runAttempt(task: InitializationTask): void {
           return;
         }
         if (controller.signal.aborted && error === controller.signal.reason) {
-          resumeIfAccepting(task);
+          if (isAcceptingInitializations) {
+            runAttempt(task);
+          }
           return;
         }
         task.failedAttempts++;
@@ -185,12 +182,10 @@ function runAttempt(task: InitializationTask): void {
       },
     )
     .finally(() => {
-      runningAttempts.delete(attempt);
       if (latestAttempts.get(task.schemaId) === attempt) {
         latestAttempts.delete(task.schemaId);
       }
     });
-  runningAttempts.add(attempt);
   latestAttempts.set(task.schemaId, attempt);
 }
 
@@ -217,12 +212,6 @@ function retryAfterFailure(task: InitializationTask, message: string): void {
   const delay = getRetryDelay(task.failedAttempts);
   Logging.Warn(`${failure}. Retrying in ${delay}ms`);
   scheduleRetry(task, delay);
-}
-
-function resumeIfAccepting(task: InitializationTask): void {
-  if (isAcceptingInitializations) {
-    runAttempt(task);
-  }
 }
 
 function getRetryDelay(failedAttempts: number): number {

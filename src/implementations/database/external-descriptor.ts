@@ -83,7 +83,7 @@ export interface DeclaredTable {
 }
 
 const ARRAY_SUFFIX = "[]";
-const DOMINANT_SHARE = 0.8;
+export const DOMINANT_SHARE = 0.8;
 const PERCENT = 100;
 const NULL_TYPES = new Set(["null", "undefined"]);
 /** The field names registration refuses: MongoDB reads them as a path or an operator. */
@@ -201,11 +201,13 @@ function ValueTypes(sample: SampledType[], field: string): SampledType[] {
   );
 }
 
-function Total(types: SampledType[]): number {
+export function Total(types: { count: number }[]): number {
   return types.reduce((sum, entry) => sum + entry.count, 0);
 }
 
-function Dominant(types: SampledType[]): string | undefined {
+export function Dominant(
+  types: { type: string; count: number }[],
+): string | undefined {
   const total = Total(types);
   return types.find((entry) => entry.count >= total * DOMINANT_SHARE)?.type;
 }

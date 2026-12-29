@@ -18,11 +18,6 @@ let limited = false;
 
 type DeriveParams = Parameters<typeof crypto.webcrypto.subtle.deriveBits>[0];
 
-/** The iteration count of the PBKDF2 parameters a key derivation asks for, if it names one. */
-function RequestedIterations(algorithm: DeriveParams): number | undefined {
-  return "iterations" in algorithm ? algorithm.iterations : undefined;
-}
-
 /**
  * Bounds the SCRAM key derivation of the probes' clients. The driver derives with
  * `crypto.subtle.deriveBits`, with the iteration count the server sends and no upper bound, so a
@@ -42,13 +37,12 @@ export function LimitScramIterations(): void {
     baseKey: Parameters<typeof derive>[1],
     length: number,
   ): Promise<ArrayBuffer> => {
-    const iterations = RequestedIterations(algorithm);
     if (
       InProbe() &&
-      iterations !== undefined &&
-      iterations > SCRAM_ITERATION_LIMIT
+      "iterations" in algorithm &&
+      algorithm.iterations > SCRAM_ITERATION_LIMIT
     ) {
-      throw new ScramIterationLimit(iterations);
+      throw new ScramIterationLimit(algorithm.iterations);
     }
     return derive(algorithm, baseKey, length);
   };

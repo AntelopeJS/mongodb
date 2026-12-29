@@ -6,7 +6,6 @@ import { KindOf } from "../database/external-probe";
 import {
   type DescribedRelation,
   DescribeRelation,
-  type ListedRelation,
   ReadRelations,
 } from "./discovery";
 
@@ -14,7 +13,6 @@ import {
 export interface Located extends DescribedRelation {
   name: string;
   kind: CollectionKind;
-  listed: ListedRelation;
 }
 
 /** Finds `"database.collection"` in the configured database, which is the only schema it has. */
@@ -34,7 +32,6 @@ export async function Locate(relation: string): Promise<Located> {
   return {
     name,
     kind: KindOf(listed.info),
-    listed,
     ...(await DescribeRelation(listed)),
   };
 }

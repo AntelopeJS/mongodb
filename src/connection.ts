@@ -105,7 +105,6 @@ export async function GetCollection(collection: string): Promise<Collection> {
 }
 
 export function GetAtomicCollection(collection: string): Collection {
-  GetConfiguredDatabaseName();
   if (!atomicDatabase) {
     throw new Error("MongoDB atomic mutation client is not configured");
   }
@@ -149,10 +148,6 @@ function isServerError(err: unknown, code: number): err is MongoServerError {
   return err instanceof MongoServerError && err.code === code;
 }
 
-function isNamespaceExistsError(err: unknown): err is MongoServerError {
-  return isServerError(err, NAMESPACE_EXISTS_CODE);
-}
-
 /**
  * Creates the collection with pre-images. When another writer created it since the listing with
  * other options, turns them on with `collMod`, or keeps it as it is when the account may not run
@@ -170,7 +165,7 @@ async function ensureCollection(
   try {
     await db.createCollection(collectionId, COLLECTION_OPTIONS);
   } catch (err) {
-    if (!isNamespaceExistsError(err)) throw err;
+    if (!isServerError(err, NAMESPACE_EXISTS_CODE)) throw err;
     await db
       .command({ collMod: collectionId, ...COLLECTION_OPTIONS })
       .catch((refusal: unknown) => {
@@ -473,7 +468,7 @@ export async function EnsureBookkeepingCollection() {
     try {
       await db.createCollection(BOOKKEEPING_COLLECTION);
     } catch (err) {
-      if (!isNamespaceExistsError(err)) throw err;
+      if (!isServerError(err, NAMESPACE_EXISTS_CODE)) throw err;
     }
   }
   const collection = db.collection(BOOKKEEPING_COLLECTION);

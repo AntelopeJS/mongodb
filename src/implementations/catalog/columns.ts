@@ -7,8 +7,11 @@ import { Binary, type Document } from "mongodb";
 
 import {
   type DeclaredKind,
+  Dominant,
+  DOMINANT_SHARE,
   type KeyFinding,
   READS,
+  Total,
   UNADDRESSABLE_NAME,
 } from "../database/external-descriptor";
 import {
@@ -16,6 +19,7 @@ import {
   type ValidatorProperty,
   type ValidatorSchema,
 } from "../database/external-probe";
+import { ownEntry, PRIMARY_KEY } from "../database/utils";
 import { Described, Failure, type Source, ValueOf } from "./measures";
 
 /** How many sampled values of one native type one field holds. */
@@ -42,8 +46,6 @@ interface CountRow {
   rows: number;
 }
 
-const ID_FIELD = "_id";
-const DOMINANT_SHARE = 0.8;
 const PERCENT = 100;
 const UNADDRESSABLE =
   "MongoDB reads a name with a dot or a leading $ as a path or an operator";
@@ -52,7 +54,7 @@ const GENERATED_KEYS = new Set(["objectId", "uuid"]);
 const READ_ONLY =
   "an embedded value comes back altered by a read, so it is never written";
 
-/** The declaration each native type reads as, and the exact text a number may also be read as. */
+/** The declaration each native type reads as. */
 const READINGS = new Map<string, DeclaredKind>([
   ["objectId", "string"],
   ["uuid", "string"],
@@ -149,9 +151,9 @@ async function FieldsOf(source: Source): Promise<Measure<SampledStats>> {
     value: {
       rows: counted.value[0]?.rows ?? 0,
       fields: [...fields.values()].sort((left, right) =>
-        left.name === ID_FIELD
+        left.name === PRIMARY_KEY
           ? -1
-          : right.name === ID_FIELD
+          : right.name === PRIMARY_KEY
             ? 1
             : left.position - right.position,
       ),
@@ -175,18 +177,6 @@ function Values(types: FieldType[]): FieldType[] {
   return types
     .filter((entry) => !NULL_TYPES.has(entry.type))
     .sort((left, right) => right.count - left.count);
-}
-
-function Total(types: FieldType[]): number {
-  return types.reduce((sum, entry) => sum + entry.count, 0);
-}
-
-function Dominant(types: FieldType[]): string | undefined {
-  const values = Values(types);
-  const [first] = values;
-  return first && first.count >= DOMINANT_SHARE * Total(values)
-    ? first.type
-    : undefined;
 }
 
 /**
@@ -292,20 +282,21 @@ function Unsupported(
   types: FieldType[],
   kind: DeclaredKind | undefined,
 ): string | undefined {
-  const [first] = Values(types);
+  const values = Values(types);
+  const [first] = values;
   if (!first) {
     return "the sample holds only null for it";
   }
   if (kind) {
     return undefined;
   }
-  return READINGS.get(first.type) || Dominant(types) !== first.type
+  return READINGS.get(first.type) || Dominant(values) !== first.type
     ? `no native type covers 80% of the sampled values: ${Shares(types)}`
     : `values of type ${first.type} are not supported`;
 }
 
 interface DescribedField {
-  stats: FieldStats;
+  stats: Omit<FieldStats, "position">;
   rows: number;
   property?: ValidatorProperty;
   /** The types of its elements, for a field that mostly holds arrays. */
@@ -327,7 +318,7 @@ function Accepts(
   key: KeyFinding,
 ): DeclaredReading[] {
   const kind = DominantKind(types);
-  if (field.stats.name === ID_FIELD) {
+  if (field.stats.name === PRIMARY_KEY) {
     return key.key ? [{ declared: "string" }] : [];
   }
   if (UNADDRESSABLE_NAME.test(field.stats.name)) {
@@ -356,7 +347,7 @@ function Refusal(
   types: FieldType[],
   key: KeyFinding,
 ): string | undefined {
-  if (field.stats.name === ID_FIELD) {
+  if (field.stats.name === PRIMARY_KEY) {
     return key.reason;
   }
   if (UNADDRESSABLE_NAME.test(field.stats.name)) {
@@ -374,7 +365,7 @@ function Remarks(
   types: FieldType[],
 ): Partial<ColumnDescription> {
   const kind = DominantKind(types);
-  const isKey = field.stats.name === ID_FIELD;
+  const isKey = field.stats.name === PRIMARY_KEY;
   const remarks: Partial<ColumnDescription> = {};
   if (!isKey && (kind === "object" || kind === "array")) {
     remarks.readOnly = READ_ONLY;
@@ -395,7 +386,7 @@ function Column(field: DescribedField, key: KeyFinding): ColumnDescription {
     name: stats.name,
     native: Native(types, property),
     nullable: Total(sampled) < field.rows,
-    hasDefault: stats.name === ID_FIELD && GENERATED_KEYS.has(key.key ?? ""),
+    hasDefault: stats.name === PRIMARY_KEY && GENERATED_KEYS.has(key.key ?? ""),
     generated: false,
     identity: null,
     accepts,
@@ -412,19 +403,12 @@ function Column(field: DescribedField, key: KeyFinding): ColumnDescription {
 function WithValidatorFields(
   fields: FieldStats[],
   validator: ValidatorSchema | undefined,
-): FieldStats[] {
+): Omit<FieldStats, "position">[] {
   const seen = new Set(fields.map((field) => field.name));
   const named = Object.keys(validator?.properties ?? {}).filter(
     (name) => !seen.has(name),
   );
-  return [
-    ...fields,
-    ...named.map((name, index) => ({
-      name,
-      position: fields.length + index,
-      types: [],
-    })),
-  ];
+  return [...fields, ...named.map((name) => ({ name, types: [] }))];
 }
 
 /**
@@ -449,11 +433,7 @@ export async function DescribeColumns(
         {
           stats,
           rows: sampled.rows,
-          property:
-            validator?.properties &&
-            Object.hasOwn(validator.properties, stats.name)
-              ? validator.properties[stats.name]
-              : undefined,
+          property: ownEntry(validator?.properties, stats.name),
           elements,
         },
         key,

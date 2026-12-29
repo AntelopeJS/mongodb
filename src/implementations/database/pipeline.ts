@@ -58,12 +58,6 @@ function AsWhole(value: DecodedOperand): Document {
   return { $let: { vars: {}, in: value } };
 }
 
-function buildRightStages(
-  stage: QueryStage<"union" | "join" | "lookup">,
-): QueryStage[] {
-  return stage.args[0].build();
-}
-
 /** The stages that rewrite the root of a pipeline, including those that decode another stream into it. */
 export class AggregationPipeline extends PipelineCore {
   /** The index to read the rows through, when MongoDB may pick a slower one. */
@@ -85,13 +79,11 @@ export class AggregationPipeline extends PipelineCore {
     context: DecodingContext,
     wrappedObject: string,
   ): Promise<AggregationPipeline> {
-    assert(stages[0]?.stage === "arg", "Invalid query");
-    const argRef = String(stages[0].args[0]);
     const query = new AggregationPipeline(
       {
         schemaId: this.schemaId,
         tableName: this.tableName,
-        collection: argRef,
+        collection: "",
         initialFilter: [],
         isChangeStream: false,
         context,
@@ -118,9 +110,6 @@ export class AggregationPipeline extends PipelineCore {
     const source = scope.mapVarSources.get(element);
     const isWholeRow = subQuery.at(-1) === getStage;
     const rightScope = scope.withRoot(`$$${tmpRoot}`);
-    if (!isWholeRow) {
-      rightScope.mapVarSources.delete(element);
-    }
     const rightStream = await this.readTable(subQuery, rightScope);
     assert(rightStream, "Subquery must read a table");
 
@@ -160,12 +149,11 @@ export class AggregationPipeline extends PipelineCore {
     try {
       for (const stage of stages) {
         const stageCallback: `stage_${string}` = `stage_${stage.stage}`;
-        if (!hasKey(this, stageCallback)) {
-          throw new Error(`Unimplemented stage: ${stage.stage}`);
-        }
-        const callback = this[stageCallback];
+        const callback = hasKey(this, stageCallback)
+          ? this[stageCallback]
+          : undefined;
         if (!isCallable(callback)) {
-          continue;
+          throw new Error(`Unimplemented stage: ${stage.stage}`);
         }
         if (!KEEPS_SORT.has(stage.stage)) {
           this.currentSort = undefined;
@@ -223,6 +211,18 @@ export class AggregationPipeline extends PipelineCore {
     }
   }
 
+  /** Rewrites both images of a change stream event through `transform`. */
+  private async transformChangeImages(
+    transform: (root: string) => DecodedOperand | Promise<DecodedOperand>,
+  ) {
+    this.pipeline.push({
+      $addFields: {
+        fullDocument: await transform("$fullDocument"),
+        fullDocumentBeforeChange: await transform("$fullDocumentBeforeChange"),
+      },
+    });
+  }
+
   protected async stage_key(stage: QueryStage<"key">) {
     const name: unknown = stage.args[0];
     const field = IsValueProxy(name)
@@ -243,12 +243,7 @@ export class AggregationPipeline extends PipelineCore {
     this.resultType = "stream";
 
     if (this.isChangeStream) {
-      this.pipeline.push({
-        $addFields: {
-          fullDocument: read("$fullDocument"),
-          fullDocumentBeforeChange: read("$fullDocumentBeforeChange"),
-        },
-      });
+      await this.transformChangeImages(read);
     } else {
       this.setRoot(read(this.getRoot()));
     }
@@ -261,15 +256,9 @@ export class AggregationPipeline extends PipelineCore {
         ? undefined
         : await DecodeLiteralValue(stage.args[0], this.context);
     if (this.isChangeStream) {
-      this.pipeline.push({
-        $addFields: {
-          fullDocument: DefaultExpression(`$fullDocument`, defaultValue),
-          fullDocumentBeforeChange: DefaultExpression(
-            `$fullDocumentBeforeChange`,
-            defaultValue,
-          ),
-        },
-      });
+      await this.transformChangeImages((root) =>
+        DefaultExpression(root, defaultValue),
+      );
     } else if (this.wrappedObject) {
       this.setRoot(DefaultExpression(`$${this.wrappedObject}`, defaultValue));
     }
@@ -299,14 +288,9 @@ export class AggregationPipeline extends PipelineCore {
       DecodeFunction(stage.args[0], this.context, [root]);
 
     if (this.isChangeStream) {
-      this.pipeline.push({
-        $addFields: {
-          fullDocument: AsWhole(await runmap("$fullDocument")),
-          fullDocumentBeforeChange: AsWhole(
-            await runmap("$fullDocumentBeforeChange"),
-          ),
-        },
-      });
+      await this.transformChangeImages(async (root) =>
+        AsWhole(await runmap(root)),
+      );
     } else {
       const missing = this.singleElement ? this.emptyAnswer() : undefined;
       if (missing !== undefined && !this.inCompoundObject) {
@@ -322,7 +306,7 @@ export class AggregationPipeline extends PipelineCore {
   protected async stage_union(stage: QueryStage<"union">) {
     assert(!this.isChangeStream, "Union not supported in change streams");
     const rightStream = await this.readTable(
-      buildRightStages(stage),
+      stage.args[0].build(),
       this.context,
     );
     assert(rightStream, "Union must read a table");
@@ -350,7 +334,7 @@ export class AggregationPipeline extends PipelineCore {
     assert(!this.isChangeStream, "Join not supported in change streams");
     const { innerOnly } = stage.options;
     const rightStream = await this.readTable(
-      buildRightStages(stage),
+      stage.args[0].build(),
       this.context,
     );
     const [, predicate, mapper] = stage.args;
@@ -411,7 +395,7 @@ export class AggregationPipeline extends PipelineCore {
   protected async stage_lookup(stage: QueryStage<"lookup">) {
     assert(!this.isChangeStream, "Lookup not supported in change streams");
     const rightStream = await this.readTable(
-      buildRightStages(stage),
+      stage.args[0].build(),
       this.context,
     );
     assert(rightStream, "Lookup must read a table");

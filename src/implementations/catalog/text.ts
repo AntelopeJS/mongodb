@@ -1,7 +1,7 @@
 import { Binary, BSON, type Document } from "mongodb";
+import { RenderBinary } from "../database/external-read";
 import { isObjectInstance } from "../database/utils";
 
-const UUID_SUBTYPE = 4;
 const RELAXED = { relaxed: true };
 
 /**
@@ -13,9 +13,7 @@ export function TextOf(value: Document[keyof Document]): string | undefined {
     return undefined;
   }
   if (value instanceof Binary) {
-    return value.sub_type === UUID_SUBTYPE
-      ? value.toUUID().toHexString()
-      : undefined;
+    return RenderBinary(value) ?? undefined;
   }
   if (value instanceof BSON.ObjectId) {
     return value.toHexString();

@@ -34,12 +34,11 @@ export function Holds(
 
 /** `stage` with each path that starts with `prefix` read below `root` instead. */
 function Rebase(stage: Document, prefix: string, root: string): Document {
-  const below = root === "$$ROOT" ? "$" : `${root}.`;
   const rebase = (value: DecodedOperand): DecodedOperand => {
     if (isString(value)) {
       const text: string = value;
       return text.startsWith(prefix)
-        ? `${below}${text.slice(prefix.length)}`
+        ? `${root}.${text.slice(prefix.length)}`
         : text;
     }
     if (Array.isArray(value)) {

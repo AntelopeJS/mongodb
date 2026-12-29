@@ -11,8 +11,6 @@ import { Locate, SelectColumns } from "./locate";
 import { Failure, Measured } from "./measures";
 import { TextOf } from "./text";
 
-const UUID_SUBTYPE = 4;
-
 function CheckedLimit(limit: number): number {
   if (!Number.isInteger(limit) || limit < 1 || limit > SAMPLE_ROWS_LIMIT) {
     throw new Error(
@@ -23,12 +21,9 @@ function CheckedLimit(limit: number): number {
 }
 
 function Sampled(value: Document[keyof Document]): SampledValue {
-  if (value instanceof Binary && value.sub_type !== UUID_SUBTYPE) {
-    return { bytes: value.length() };
-  }
   const text = TextOf(value);
   if (text === undefined) {
-    return null;
+    return value instanceof Binary ? { bytes: value.length() } : null;
   }
   return {
     text: text.slice(0, SAMPLE_TEXT_LENGTH),

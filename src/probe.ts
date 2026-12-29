@@ -24,7 +24,6 @@ import { OwnedSockets } from "./probe-sockets";
 
 const AUTHENTICATION_FAILED = 18;
 const UNAUTHORIZED = 13;
-const NOT_AN_ERROR = "The probe failed with a value that is not an Error.";
 const NO_SOCKET_SERVER = "No MongoDB server answered at the hosts of the URL.";
 const DATABASE_IN_PATH = /^[^:]+:\/\/[^/?#]*\/[^?#]/;
 const CLOSE_GRACE_MS = 250;
@@ -75,17 +74,11 @@ const LOCAL_FILE_OPTIONS = [
 ] as const;
 
 /**
- * Refuses, before anything connects, the options the driver parsed from the URL that would sign
- * in or connect with what the probing machine holds rather than what the URL carries: a mechanism
- * that reads the machine's AWS credentials, metadata service, Kerberos ticket, workload identity or
- * client certificate, or a file path. A `mongodb+srv` TXT record can set only `authSource`,
+ * Refuses, before anything connects, the options the driver parsed from the URL that would read a
+ * local file of the probing machine. A `mongodb+srv` TXT record can set only `authSource`,
  * `replicaSet` and `loadBalanced`, so DNS can add none of them.
  */
 function MachineCredentialUse(options: MongoOptions): ProbeAnswer | undefined {
-  const mechanism = options.credentials?.mechanism;
-  if (mechanism !== undefined && !URL_MECHANISMS.has(mechanism)) {
-    return MechanismRefusal(mechanism);
-  }
   const file = LOCAL_FILE_OPTIONS.find(
     (option) => options[option] !== undefined,
   );
@@ -182,17 +175,20 @@ async function Answer(
   );
 }
 
-function Failure(error: Error): ProbeAnswer {
-  if (error instanceof ScramIterationLimit) {
-    return { outcome: "refused", refusal: "other", message: error.message };
+function Failure(cause: unknown): ProbeAnswer {
+  if (cause instanceof ScramIterationLimit) {
+    return { outcome: "refused", refusal: "other", message: cause.message };
   }
-  if (!(error instanceof MongoServerError)) {
-    return { outcome: "unreachable", message: error.message };
+  if (cause instanceof MongoServerError) {
+    return {
+      outcome: "refused",
+      refusal: cause.code === AUTHENTICATION_FAILED ? "credentials" : "other",
+      message: cause.message,
+    };
   }
   return {
-    outcome: "refused",
-    refusal: error.code === AUTHENTICATION_FAILED ? "credentials" : "other",
-    message: error.message,
+    outcome: "unreachable",
+    message: cause instanceof Error ? cause.message : String(cause),
   };
 }
 
@@ -202,8 +198,8 @@ function Failure(error: Error): ProbeAnswer {
  * listens on are the same, and tell nothing of the machine's files. A server that answers there
  * answers as anywhere else.
  */
-function SocketFailure(error: Error): ProbeAnswer {
-  const answer = Failure(error);
+function SocketFailure(cause: unknown): ProbeAnswer {
+  const answer = Failure(cause);
   return answer.outcome === "unreachable"
     ? { outcome: "unreachable", message: NO_SOCKET_SERVER }
     : answer;
@@ -250,7 +246,7 @@ export const probe: Probe = async ({ url, timeoutMs, signal }) => {
       retryWrites: false,
     });
   } catch (error) {
-    return Failure(error instanceof Error ? error : new Error(NOT_AN_ERROR));
+    return Failure(error);
   }
   const refusal = MachineCredentialUse(client.options);
   if (refusal !== undefined) {
@@ -266,15 +262,11 @@ export const probe: Probe = async ({ url, timeoutMs, signal }) => {
     return await Promise.race([
       sockets
         .run(() => Answer(client, DATABASE_IN_PATH.test(url)))
-        .catch((reason: unknown) => {
-          const error =
-            reason instanceof Error ? reason : new Error(NOT_AN_ERROR);
-          return client.options.hosts.some(
-            (host) => host.socketPath !== undefined,
-          )
-            ? SocketFailure(error)
-            : Failure(error);
-        }),
+        .catch((reason: unknown) =>
+          client.options.hosts.some((host) => host.socketPath !== undefined)
+            ? SocketFailure(reason)
+            : Failure(reason),
+        ),
       aborted,
     ]);
   } finally {

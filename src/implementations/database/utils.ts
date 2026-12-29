@@ -102,9 +102,7 @@ export function normalizeInstanceId(
     return null;
   }
   if (!isString(id)) {
-    throw new Error(
-      `Invalid instance id: expected string, got ${JSON.stringify(id)}`,
-    );
+    throw new Error(`Invalid instance id: expected string, got ${String(id)}`);
   }
   return id;
 }
@@ -208,12 +206,6 @@ export type ArgumentProvider = (
   scope: DecodingContext,
 ) => Document | string | Promise<Document | string>;
 
-function isArgumentProvider(
-  arg: ArgumentProvider | string,
-): arg is ArgumentProvider {
-  return typeof arg === "function";
-}
-
 export class DecodingContext {
   public args: Record<number, ArgumentProvider | string> = {};
   public subquery?: ArgumentProvider;
@@ -268,32 +260,17 @@ export class DecodingContext {
       return value;
     };
 
-    const remapValue = (value: Document | string): Document | string => {
-      if (isString(value)) {
-        return remapString(value);
-      }
-      if (isDocument(value) && "$first" in value) {
-        const inner: unknown = value.$first;
-        return {
-          $first:
-            isString(inner) || isDocument(inner) ? remapValue(inner) : inner,
-        };
-      }
-      return value;
-    };
-
     const newContext = new DecodingContext();
     for (const [id, arg] of Object.entries(this.args)) {
-      if (isArgumentProvider(arg)) {
+      if (isString(arg)) {
+        newContext.args[Number(id)] = remapString(arg);
+      } else {
         newContext.args[Number(id)] = async (subQuery: QueryStage[]) => {
           const result = await arg(subQuery, this);
-          return remapValue(result);
+          return isString(result) ? remapString(result) : result;
         };
-      } else {
-        newContext.args[Number(id)] = remapString(arg);
       }
     }
-    newContext.mapVarSources = new Map(this.mapVarSources);
     newContext.reads = this.reads;
     return newContext;
   }
