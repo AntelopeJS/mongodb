@@ -138,7 +138,7 @@ A query can meet a connection that the server has just ended, as in a restart or
 
 | Package                                  | Supported | Tested with |
 | ---------------------------------------- | --------- | ----------- |
-| `@antelopejs/interface-core`             | `~0.5.1`  | `0.5.6`     |
+| `@antelopejs/interface-core`             | `~0.5.1`  | `0.5.8`     |
 | `@antelopejs/interface-database`         | `~0.5.0`  | `0.5.0`     |
 | `@antelopejs/interface-database-catalog` | `~0.2.0`  | `0.2.0`     |
 | `@antelopejs/interface-mongodb`          | `~0.1.0`  | `0.1.0`     |
